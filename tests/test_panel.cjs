@@ -10,12 +10,12 @@ const {chromium} = require("playwright");
   try {
     const page=await browser.newPage({viewport:{width:1200,height:900}});
     const errors=[];page.on("pageerror",e=>errors.push(e.message));
-    await page.route("http://kasa.test/", route=>route.fulfill({contentType:"text/html",body:"<!doctype html><html><body style='margin:0;font-family:Arial'><kasa-schedules-panel-v0-4-9></kasa-schedules-panel-v0-4-9></body></html>"}));
-    await page.route("http://kasa.test/kasa_schedule_assets/0.4.9/icon.png",r=>r.fulfill({contentType:"image/png",path:path.join(__dirname,"../custom_components/kasa_schedule/brand/icon.png")}));
+    await page.route("http://kasa.test/", route=>route.fulfill({contentType:"text/html",body:"<!doctype html><html><body style='margin:0;font-family:Arial'><kasa-schedules-panel-v0-4-10></kasa-schedules-panel-v0-4-10></body></html>"}));
+    await page.route("http://kasa.test/kasa_schedule_assets/0.4.10/icon.png",r=>r.fulfill({contentType:"image/png",path:path.join(__dirname,"../custom_components/kasa_schedule/brand/icon.png")}));
     await page.goto("http://kasa.test/");
     await page.addScriptTag({type:"module",content:fs.readFileSync(path.join(__dirname,"../custom_components/kasa_schedule/frontend/panel.js"),"utf8")});
     await page.evaluate(async()=>{
-      await customElements.whenDefined("kasa-schedules-panel-v0-4-9");
+      await customElements.whenDefined("kasa-schedules-panel-v0-4-10");
       const friday={id:"fri-on",name:"Friday Lights",enable:1,repeat:1,wday:[0,0,0,0,0,1,0],smin:960,stime_opt:0,sact:1};
       const smart={id:"night",enable:true,mode:"repeat",week_day:127,s_type:"normal",s_min:1380,desired_states:{on:false}};
       const rules={a:[friday], b:[smart], c:[]};
@@ -28,7 +28,7 @@ const {chromium} = require("playwright");
       ];
       const calls=[];
       window.mockCalls=calls;
-      document.querySelector("kasa-schedules-panel-v0-4-9").hass={user:{id:"test-user"},callWS:async msg=>{
+      document.querySelector("kasa-schedules-panel-v0-4-10").hass={user:{id:"test-user"},callWS:async msg=>{
         calls.push(msg);
         const d=msg.service_data, action=msg.service;
         if(action==="list_devices")return {response:{devices}};
@@ -82,7 +82,18 @@ const {chromium} = require("playwright");
     assert.equal(await page.locator("article.device").count(),1);
     await page.getByRole("searchbox").fill("");
     const main=page.locator("article.device").filter({hasText:"Main Shul"});
-    await main.getByRole("button",{name:"+ Add schedule",exact:true}).click();
+    assert.equal(await main.locator(".device-controls .icon-button").count(),5);
+    assert.equal(await main.locator(".row-controls .icon-button svg").count(),4);
+    for(const button of await main.locator("button.icon-button").all()){
+      assert.ok(await button.getAttribute("aria-label"));
+      assert.equal(await button.getAttribute("title"),await button.getAttribute("aria-label"));
+      assert.equal((await button.textContent()).trim(),"");
+    }
+    await main.getByRole("button",{name:"Hide schedules",exact:true}).click();
+    assert.equal(await main.locator(".rule").count(),0);
+    await main.getByRole("button",{name:"Show schedules",exact:true}).click();
+    assert.equal(await main.locator(".rule").count(),1);
+    await main.getByRole("button",{name:"Add schedule",exact:true}).click();
     await page.getByLabel("Name (optional)").fill("New rule");
     await page.locator('input[name=time]').fill("19:00");
     assert.equal(await page.locator('input[name=enabled]').isChecked(),false);
@@ -95,6 +106,10 @@ const {chromium} = require("playwright");
     await main.locator(".rule").filter({hasText:"New rule"}).getByRole("button",{name:"Enable",exact:true}).click();
     await main.locator(".rule").filter({hasText:"New rule"}).getByRole("button",{name:"Disable",exact:true}).waitFor();
     await main.locator(".rule").filter({hasText:"New rule"}).getByRole("button",{name:"Delete",exact:true}).click();
+    await page.getByRole("button",{name:"Cancel",exact:true}).click();
+    assert.equal(await main.getByText("New rule",{exact:true}).count(),1);
+    assert.equal((await page.evaluate(()=>window.mockCalls)).filter(c=>c.service==="delete").length,0);
+    await main.locator(".rule").filter({hasText:"New rule"}).getByRole("button",{name:"Delete",exact:true}).click();
     await page.getByRole("button",{name:"Delete rule",exact:true}).click();
     await page.getByText("New rule",{exact:true}).waitFor({state:"detached"});
     const office=page.locator("article.device").filter({hasText:"Office"});
@@ -103,15 +118,15 @@ const {chromium} = require("playwright");
     await page.locator("dialog .copy-target").filter({hasText:"Office"}).locator("input").check();
     await page.getByRole("button",{name:"Copy schedules",exact:true}).click();
     await office.getByText("Friday Lights",{exact:true}).waitFor();
-    await main.locator(".device-controls").getByRole("button",{name:"Copy to",exact:true}).click();
+    await main.locator(".device-controls").getByRole("button",{name:"Copy all schedules",exact:true}).click();
     await page.locator("dialog .copy-target").filter({hasText:"Lobby"}).locator("input").check();
     await page.getByRole("button",{name:"Copy schedules",exact:true}).click();
     await page.locator("article.device").filter({hasText:"Lobby"}).getByText("Friday Lights",{exact:true}).waitFor();
-    await office.getByRole("button",{name:"Delete all",exact:true}).click();
+    await office.getByRole("button",{name:"Delete all schedules",exact:true}).click();
     await page.getByRole("button",{name:"Cancel",exact:true}).click();
     assert.equal(await office.getByText("Friday Lights",{exact:true}).count(),1);
-    await office.getByRole("button",{name:"Delete all",exact:true}).click();
-    await page.getByRole("button",{name:"Delete all schedules",exact:true}).click();
+    await office.getByRole("button",{name:"Delete all schedules",exact:true}).click();
+    await page.locator("dialog").getByRole("button",{name:"Delete all schedules",exact:true}).click();
     await office.getByText("No schedules configured for this device.",{exact:true}).waitFor();
     assert.equal(await main.getByText("Friday Lights",{exact:true}).count(),1);
     const calls=await page.evaluate(()=>window.mockCalls);
@@ -127,8 +142,8 @@ const {chromium} = require("playwright");
     await page.getByRole("button",{name:/No floor assigned/}).click();
     // Cache remains available when a new panel instance mounts with discovery pending.
     await page.evaluate(()=>{
-      const old=document.querySelector("kasa-schedules-panel-v0-4-9"), original=old.hass;
-      const next=document.createElement("kasa-schedules-panel-v0-4-9");
+      const old=document.querySelector("kasa-schedules-panel-v0-4-10"), original=old.hass;
+      const next=document.createElement("kasa-schedules-panel-v0-4-10");
       old.replaceWith(next);
       next.hass={...original,callWS:msg=>msg.service==="list_devices"?new Promise(()=>{}):original.callWS(msg)};
     });

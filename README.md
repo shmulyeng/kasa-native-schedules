@@ -1,5 +1,5 @@
 # Kasa Native Schedules for Home Assistant
-Version 0.4.9 — Copy schedules and delete all schedules
+Version 0.4.10 — Compact action icons and deletion confirmations
 
 ![Kasa Native Schedules icon](custom_components/kasa_schedule/brand/icon.png)
 
@@ -249,3 +249,7 @@ The device cards now list ordinary native rules and calendar templates together.
 - **Copy to** on an individual native rule or Jewish calendar template copies only that schedule. **Copy to** on a device copies all its native rules and stored calendar templates (including disabled ones). Generated calendar-native instances are excluded. Choose another switch, plug or outlet in the searchable destination list. Copies are independent, retain enabled states, and append without replacing destination schedules. Existing duplicates are not removed. Calendar templates program at the next safe sync.
 - Fixed times, one-time dates, weekdays, solar offsets, ON/OFF and supported fade durations are preserved. The native name may not be stored on SMART firmware. Unsupported custom actions, non-instant fades on incompatible destinations, or known insufficient capacity reject the entire copy before writing. Native firmware differences can still cause a partial operation; refresh and inspect the destination before retrying.
 - **Delete all** on a device requires confirmation, removes all native rules and stored templates for only that device/outlet, and leaves the global scheduler unchanged. Calendar-managed deletion is blocked during Shabbos and Yom Tov. Partial failures are reported and templates are removed first to prevent regeneration.
+
+## Action icons
+
+Device and schedule cards now use icon-only buttons for refresh, add schedule, copy, delete, expand/collapse, edit, and enable/disable. Pause disables a schedule; play enables it. Tooltips and accessible labels identify every action. The header refresh and calendar settings also use icons. All destructive actions (native rule, calendar template, or all schedules) open explicit confirmation dialogs with Cancel as the initial focus. Confirmation buttons retain text to make their effect clear.
