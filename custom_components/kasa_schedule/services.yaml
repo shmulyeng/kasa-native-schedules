@@ -81,6 +81,16 @@ create:
       selector:
         boolean: {}
       required: true
+    fade_seconds:
+      name: Fade duration
+      description: Native transition time in seconds (0 = instant). Only for compatible dimmers; omit to retain the device default or existing fade.
+      selector:
+        number:
+          min: 0
+          max: 3600
+          step: 1
+          unit_of_measurement: s
+          mode: box
     days:
       name: Weekdays
       description: For recurring events. Leave date empty.
@@ -157,6 +167,16 @@ update:
       description: True turns on; false turns off.
       selector:
         boolean: {}
+    fade_seconds:
+      name: Fade duration
+      description: Native transition time in seconds (0 = instant). Only for compatible dimmers; omit to retain the device default or existing fade.
+      selector:
+        number:
+          min: 0
+          max: 3600
+          step: 1
+          unit_of_measurement: s
+          mode: box
     days:
       name: Weekdays
       description: For recurring events. Leave date empty.

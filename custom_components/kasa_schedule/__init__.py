@@ -19,6 +19,7 @@ TARGET = {vol.Required("device_id"): cv.string,
 CHANGES = {vol.Optional("name"): vol.All(cv.string, vol.Length(min=1, max=64)),
            vol.Optional("time"): cv.string,
            vol.Optional("turn_on"): cv.boolean,
+           vol.Optional("fade_seconds"): vol.All(vol.Coerce(float), vol.Range(min=0, max=3600)),
            vol.Optional("days"): vol.All([vol.In(DAYS)], vol.Length(min=1, max=7)),
            vol.Optional("date"): cv.string,
            vol.Optional("enabled"): cv.boolean}
@@ -96,7 +97,7 @@ def make_backend(device):
             if result.get("err_code", 0):
                 raise ScheduleError(f"Device rejected {method}: {result['err_code']}")
             return result
-        return Backend(rpc, dimmer=model.startswith(("HS220", "KS220", "ES20")))
+        return Backend(rpc, dimmer=kind == "dimmer" or model.startswith(("HS220", "KS220", "KS230", "KS225", "ES20", "KP405")))
     if isinstance(device, SmartDevice):
         async def rpc(method, params):
             result = (await device.protocol.query({method: params}, retry_count=0)).get(method)

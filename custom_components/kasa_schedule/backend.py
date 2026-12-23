@@ -2,6 +2,7 @@
 import asyncio
 from copy import deepcopy
 from datetime import date, time
+from decimal import Decimal, InvalidOperation
 from .const import DAYS
 
 
@@ -36,11 +37,32 @@ def _bool(value):
     return value in (True, 1, "1", "true")
 
 
+def fade_milliseconds(value):
+    """Validate a duration in seconds, with millisecond precision."""
+    try:
+        ms = Decimal(str(value)) * 1000
+        if not ms.is_finite() or not 0 <= ms <= 3600000 or ms != ms.to_integral_value():
+            raise ValueError()
+        return int(ms)
+    except (InvalidOperation, ValueError) as exc:
+        raise ScheduleError("Fade must be 0–3600 seconds, in whole milliseconds") from exc
+
+
+def has_fade(rule, smart):
+    state = rule.get("desired_states" if smart else "s_light")
+    return isinstance(state, dict) and type(state.get("transition_period")) in (int, float)
+
+
 class Backend:
     def __init__(self, rpc, smart=False, dimmer=False):
         self.rpc = rpc
         self.smart = smart
         self.dimmer = dimmer
+
+    def fade_supported(self, rules):
+        # Legacy Kasa light schedules have a documented transition_period.
+        # On SMART firmware only offer it when the native rule demonstrates the field.
+        return (not self.smart and self.dimmer) or any(has_fade(r, self.smart) for r in rules)
 
     async def list(self):
         if not self.smart:
@@ -50,7 +72,7 @@ class Backend:
                 raise ScheduleError("Unexpected legacy rule list")
             return {"protocol": "iot", "rules": rules,
                     "scheduler_enabled": result.get("enable"),
-                    "count": len(rules)}
+                    "count": len(rules), "supports_fade": self.fade_supported(rules)}
         rules = []
         for _ in range(128):
             result = await self.rpc("get_schedule_rules", {"start_index": len(rules)})
@@ -61,12 +83,13 @@ class Backend:
             total = result.get("sum", result.get("total", len(rules)))
             if len(rules) >= total:
                 return {"protocol": "smart", "rules": rules, "count": len(rules),
-                        "max_rules": result.get("schedule_rule_max_count")}
+                        "max_rules": result.get("schedule_rule_max_count"),
+                        "supports_fade": self.fade_supported(rules)}
             if not page:
                 raise ScheduleError("Incomplete SMART schedule pagination")
         raise ScheduleError("Too many schedule pages")
 
-    def build(self, data, old=None):
+    def build(self, data, old=None, supports_fade=False):
         rule = deepcopy(old) if old else {}
         if not old:
             if self.smart:
@@ -142,6 +165,25 @@ class Backend:
                 state["on_off"] = int(on)
             else:
                 rule["sact"] = int(on)
+        if "fade_seconds" in data:
+            if not (supports_fade or self.fade_supported([old] if old else [])):
+                raise ScheduleError("Native scheduled fade is not supported or has not been detected on this device")
+            ms = fade_milliseconds(data["fade_seconds"])
+            if self.smart:
+                state = rule.get("desired_states")
+                if not isinstance(state, dict) or "on" not in state:
+                    raise ScheduleError("This SMART rule does not expose a compatible light state for fade")
+            else:
+                state = rule.get("s_light")
+                if not isinstance(state, dict):
+                    if rule.get("sact") not in (0, 1):
+                        raise ScheduleError("Cannot determine the existing rule's power action")
+                    state = {"mode": "last_status", "on_off": rule["sact"]}
+                    rule["s_light"] = state
+                if "on_off" not in state:
+                    raise ScheduleError("Cannot determine the existing rule's power action")
+                rule["sact"] = 2
+            state["transition_period"] = ms
         return rule
 
     async def execute(self, action, data):
@@ -160,10 +202,10 @@ class Backend:
         before = await self.list()
         rules = before["rules"]
         if action == "create":
-            rule = self.build(data)
+            rule = self.build(data, supports_fade=before["supports_fade"])
             if self.smart:
                 # Match older firmware's action format when existing rules demonstrate it.
-                if rules and "s_action" in rules[0] and "desired_states" not in rules[0]:
+                if "fade_seconds" not in data and rules and "s_action" in rules[0] and "desired_states" not in rules[0]:
                     rule["s_action"] = "on" if data["turn_on"] else "off"
                     rule.pop("desired_states", None)
             result = await self.rpc("add_schedule_rule" if self.smart else "add_rule", rule)
@@ -187,7 +229,7 @@ class Backend:
             return {"id": rule_id, "deleted": True}
         if action in ("enable", "disable"):
             data = {"enabled": action == "enable"}
-        rule = self.build(data, old)
+        rule = self.build(data, old, supports_fade=before["supports_fade"])
         await self.rpc("edit_schedule_rule" if self.smart else "edit_rule", rule)
         # Some devices acknowledge edit_rule before the rule is committed.
         # Retry reads only, never the mutation.
@@ -219,3 +261,8 @@ class Backend:
             if state_key in expected:
                 if expected[state_key].get(on_key) != actual.get(state_key, {}).get(on_key):
                     raise ScheduleError("Read-back differs for power state")
+                if "transition_period" in expected[state_key]:
+                    wanted = expected[state_key]["transition_period"]
+                    found = actual.get(state_key, {}).get("transition_period")
+                    if found != wanted:
+                        raise ScheduleError(f"Device did not store fade duration: requested {wanted} ms, read {found!r}")

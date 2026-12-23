@@ -9,6 +9,9 @@ const prettyClock = t => {
   const [h,m] = t.split(":").map(Number);
   return (h % 12 || 12)+":"+String(m).padStart(2,"0")+(h < 12 ? " AM":" PM");
 };
+const FADE_PRESETS = [0,5,15,30,60,300,600,900,1800,2700,3600];
+const fadeLabel = seconds => seconds === 0 ? "Instant" : seconds >= 60 && seconds % 60 === 0
+  ? (seconds/60)+" minute"+(seconds===60?"":"s") : seconds+" second"+(seconds===1?"":"s");
 function ruleView(r) {
   const smart = "week_day" in r || "s_type" in r || "desired_states" in r;
   const mode = smart ? r.s_type : r.stime_opt;
@@ -26,7 +29,9 @@ function ruleView(r) {
   } else if (r.sact === 2 && r.s_light?.on_off !== undefined) on = enabled(r.s_light.on_off);
   else if ([0,1].includes(r.sact)) on = r.sact === 1;
   const when = time ? prettyClock(time) : solar ? solar[0].toUpperCase()+solar.slice(1)+(offset ? " "+(offset>0?"+":"")+offset+" min":"") : "Device-defined time";
-  return {time, when, repeat, days, date, on, enabled: enabled(r.enable), name:r.name || "", id:String(r.id ?? ""), solar};
+  const rawFade=smart ? r.desired_states?.transition_period : r.s_light?.transition_period;
+  const fade=typeof rawFade==="number" && Number.isFinite(rawFade) && rawFade>=0 ? rawFade/1000 : undefined;
+  return {time, when, repeat, days, date, on, fade, enabled: enabled(r.enable), name:r.name || "", id:String(r.id ?? ""), solar};
 }
 const styles = `
 :host { display:block; background:var(--primary-background-color,#f4f5f7); color:var(--primary-text-color,#18202a); min-height:100%; font:inherit; }
@@ -193,11 +198,18 @@ class KasaSchedulesPanel extends HTMLElement {
     const r=rule?ruleView(rule):{name:"",time:"18:00",on:true,enabled:false,days:[...DAYS],repeat:true,date:"",id:""};
     this.editor={device:d,rule,r};
     const dialog=this.shadowRoot.querySelector("dialog");
+    const scheduleData=this.data.get(this.id(d))||{};
+    const canFade=scheduleData.supports_fade && (!rule || scheduleData.protocol!=="smart" || rule.desired_states?.on!==undefined);
+    const fadeOptions=[...new Set([...FADE_PRESETS,...(r.fade===undefined?[]:[r.fade])])].sort((a,b)=>a-b);
     const mode=rule?(r.repeat?"weekly":r.date?"once":"keep"):"weekly";
     dialog.innerHTML=`<h3>${rule?"Edit schedule":"New schedule"}</h3><div class="muted">${esc(this.deviceName(d))}</div>
       <form id="editor"><div class="field" ${(this.data.get(this.id(d))?.protocol==="smart"&&!r.name)?"hidden":""}><label for="rule-name">Name (optional)</label><input id="rule-name" name="name" maxlength="64" value="${esc(r.name)}" placeholder="e.g. Shabbos lights"></div>
       <div class="field"><label for="rule-time">Time ${rule?"(leave blank to preserve device-defined timing)":""}</label><input type="time" id="rule-time" name="time" value="${esc(r.time)}" ${rule?"":"required"}></div>
       <div class="field"><label for="power">Action</label><select name="power" id="power">${r.on===undefined?'<option value="keep">Keep existing</option>':""}<option value="on" ${r.on===true?"selected":""}>Turn ON</option><option value="off" ${r.on===false?"selected":""}>Turn OFF</option></select></div>
+      ${canFade?`<div class="field"><label for="fade">Fade rate</label><select id="fade" name="fade">
+        <option value="" ${r.fade===undefined?"selected":""}>${rule?"Keep existing / device default":"Device default"}</option>
+        ${fadeOptions.map(v=>`<option value="${esc(v)}" ${r.fade===v?"selected":""}>${esc(fadeLabel(v))}</option>`).join("")}</select>
+        <div class="muted">Time the device takes to fade in or out after the schedule starts.</div></div>`:""}
       <div class="field"><label for="mode">Repeat</label><select id="mode" name="mode">${rule?'<option value="keep" '+(mode==="keep"?"selected":"")+'>Keep existing</option>':""}<option value="weekly" ${mode==="weekly"?"selected":""}>Weekly</option><option value="once" ${mode==="once"?"selected":""}>One-time date</option></select></div>
       <fieldset class="field fieldset weekfield" ${mode!=="weekly"?"hidden":""}><legend>Days of week</legend><div class="week">${DAYS.map((day,i)=>`<label><input name="days" type="checkbox" value="${day}" ${r.days.includes(day)?"checked":""}><span>${LABELS[i]}</span></label>`).join("")}</div></fieldset>
       <div class="field datefield" ${mode!=="once"?"hidden":""}><label for="date">Date</label><input type="date" id="date" name="date" value="${esc(r.date)}"></div>
@@ -226,6 +238,8 @@ class KasaSchedulesPanel extends HTMLElement {
     if(!rule || name!==r.name){if(name)fields.name=name;else if(rule&&r.name)return fail("Name cannot be cleared; enter a name or retain the existing name.");}
     if(time && (!rule||time!==r.time))fields.time=time;
     if(on!=="keep" && (!rule||(on==="on")!==r.on))fields.turn_on=on==="on";
+    const fade=fd.get("fade");
+    if(fade!==null && fade!=="" && (!rule || Number(fade)!==r.fade))fields.fade_seconds=Number(fade);
     if(!rule || active!==r.enabled)fields.enabled=active;
     if(mode==="weekly"){if(!days.length)return fail("Select at least one weekday.");if(!rule||!r.repeat||days.join()!==r.days.join())fields.days=days;}
     if(mode==="once"){if(!date)return fail("Select a date.");if(!rule||r.repeat||date!==r.date)fields.date=date;}
@@ -280,7 +294,7 @@ class KasaSchedulesPanel extends HTMLElement {
   ruleRow(d,r,locked){
     const v=ruleView(r), id=this.id(d);
     const buttons=(action,label,extra="")=>`<button data-action="${action}" data-device="${esc(id)}" data-rule="${esc(v.id)}" ${extra} ${locked||!v.id?"disabled":""}>${label}</button>`;
-    return `<div class="rule"><div><div class="rule-name">${esc(v.name||"Scheduled action")}</div><div class="muted">${esc(v.id)}</div></div><div><div class="rule-time">${esc(v.when)}</div>${v.repeat?`<div class="days">${DAYS.map((day,i)=>`<span class="day ${v.days.includes(day)?"active":""}">${LABELS[i]}</span>`).join("")}</div>`:`<div class="muted">${esc(v.date||"One time / device-defined")}</div>`}</div><div class="rule-state"><span class="status ${v.on===true?"good":""}">${v.on===undefined?"Custom":v.on?"ON":"OFF"}</span><span class="status ${v.enabled?"good":""}">${v.enabled?"Enabled":"Disabled"}</span></div><div class="row-controls">${buttons(v.enabled?"disable":"enable",v.enabled?"Disable":"Enable")}${buttons("edit","Edit")}${buttons("delete","Delete",'class="danger"')}</div></div>`;
+    return `<div class="rule"><div><div class="rule-name">${esc(v.name||"Scheduled action")}</div><div class="muted">${esc(v.id)}</div></div><div><div class="rule-time">${esc(v.when)}</div>${v.repeat?`<div class="days">${DAYS.map((day,i)=>`<span class="day ${v.days.includes(day)?"active":""}">${LABELS[i]}</span>`).join("")}</div>`:`<div class="muted">${esc(v.date||"One time / device-defined")}</div>`}</div><div class="rule-state"><span class="status ${v.on===true?"good":""}">${v.on===undefined?"Custom":v.on?"ON":"OFF"}</span><span class="status ${v.enabled?"good":""}">${v.enabled?"Enabled":"Disabled"}</span>${v.fade!==undefined?`<span class="muted">Fade: ${esc(fadeLabel(v.fade))}</span>`:""}</div><div class="row-controls">${buttons(v.enabled?"disable":"enable",v.enabled?"Disable":"Enable")}${buttons("edit","Edit")}${buttons("delete","Delete",'class="danger"')}</div></div>`;
   }
 }
 if (!customElements.get("kasa-schedules-panel")) customElements.define("kasa-schedules-panel", KasaSchedulesPanel);

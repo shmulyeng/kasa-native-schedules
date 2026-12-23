@@ -147,6 +147,46 @@ class TestBackend(unittest.IsolatedAsyncioTestCase):
                 await Backend(rpc).execute("enable", {"rule_id":"x"})
         self.assertEqual(fake.rules[0]["enable"], 0)
 
+    async def test_legacy_fade_create_update_and_toggle(self):
+        fake = FakeDevice(False)
+        b = Backend(fake.rpc, dimmer=True)
+        self.assertTrue((await b.list())["supports_fade"])
+        created = await b.execute("create", {"time":"18:00","turn_on":True,"fade_seconds":60})
+        r = created["rule"]
+        self.assertEqual(r["sact"], 2)
+        self.assertEqual(r["s_light"]["transition_period"], 60000)
+        rid = r["id"]
+        fake.rules[0]["s_light"]["brightness"] = 70
+        r = (await b.execute("update", {"rule_id":rid,"fade_seconds":300}))["rule"]
+        self.assertEqual(r["s_light"]["transition_period"], 300000)
+        self.assertEqual(r["s_light"]["brightness"],70)
+        r = (await b.execute("disable", {"rule_id":rid}))["rule"]
+        self.assertEqual(r["s_light"]["transition_period"], 300000)
+        r = (await b.execute("update", {"rule_id":rid,"fade_seconds":0,"turn_on":False}))["rule"]
+        self.assertEqual(r["s_light"]["on_off"],0)
+        self.assertEqual(r["s_light"]["transition_period"],0)
+
+    async def test_smart_fade_requires_native_field(self):
+        fake = FakeDevice(True)
+        b = Backend(fake.rpc,smart=True)
+        self.assertFalse((await b.list())["supports_fade"])
+        with self.assertRaisesRegex(ScheduleError,"not supported"):
+            await b.execute("create",{"time":"18:00","turn_on":True,"fade_seconds":30})
+        fake.rules = [{"id":"x","enable":True,"desired_states":{"on":True,"brightness":80,"transition_period":5000}}]
+        self.assertTrue((await b.list())["supports_fade"])
+        r = (await b.execute("update",{"rule_id":"x","fade_seconds":15}))["rule"]
+        self.assertEqual(r["desired_states"],{"on":True,"brightness":80,"transition_period":15000})
+
+    async def test_fade_validation_and_read_back(self):
+        b = Backend(FakeDevice(False).rpc,dimmer=True)
+        for bad in (-1,3601,0.0005,"nan","invalid"):
+            with self.assertRaises(ScheduleError):
+                b.build({"turn_on":True,"fade_seconds":bad})
+        with self.assertRaisesRegex(ScheduleError, "did not store fade"):
+            b.verify({"s_light":{"on_off":1}},{"s_light":{"on_off":1,"transition_period":60000}})
+        with self.assertRaisesRegex(ScheduleError,"not supported"):
+            Backend(FakeDevice(False).rpc).build({"turn_on":False,"fade_seconds":15})
+
     async def test_preserve_other_fields(self):
         fake = FakeDevice(True)
         fake.rules = [{"id":"x","enable":True,"mode":"repeat","week_day":1,"s_type":"sunset",

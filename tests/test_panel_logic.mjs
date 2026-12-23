@@ -12,6 +12,11 @@ v=ruleView({id:"d",enable:1,repeat:0,wday:[],stime_opt:0,smin:15,sact:0,year:202
 assert.equal(v.date,"2027-01-02");assert.equal(v.when,"12:15 AM");
 v=ruleView({mode:"repeat",s_type:"sunset",time_offset:30,week_day:127,s_action:"on",enable:true});
 assert.equal(v.when,"Sunset +30 min");assert.equal(v.time,"");
+v=ruleView({id:"fade",sact:2,s_light:{on_off:1,transition_period:60000}});
+assert.equal(v.fade,60);assert.equal(v.on,true);
+v=ruleView({id:"fade",desired_states:{on:false,transition_period:0}});
+assert.equal(v.fade,0);assert.equal(v.on,false);
+assert.equal(ruleView({sact:1}).fade,undefined);
 const devices=[{device_id:"p",native_id:"p1",alias:"Main",kind:"wallswitch",schedulable:true},{device_id:"q",native_id:"q2",alias:"Outlet",kind:"plug",outlet:2,schedulable:true},{device_id:"r",native_id:"r1",alias:"Unavailable",kind:"plug",schedulable:true},{device_id:"s",native_id:"s1",alias:"Camera",kind:"camera",schedulable:false}];
 const panel=Object.create(KasaSchedulesPanel.prototype);
 Object.assign(panel,{devices:[],data:new Map(),writeErrors:new Map(),collapsed:new Set(),busy:new Set(),loading:false,render:()=>{},_hass:{callWS:async m=>{
@@ -35,4 +40,14 @@ assert.ok(panel.message.includes("Schedule saved"));
 await panel.write(devices[0],"enable",{rule_id:"example"});
 assert.equal(panel.writeErrors.get("p1:"),"Device refused enable");
 assert.ok(panel.deviceCard(devices[0]).includes("Schedule change failed: Device refused enable"));
+assert.ok(panel.ruleRow(devices[0],{id:"fade",sact:2,s_light:{on_off:1,transition_period:60000}},false).includes("Fade: 1 minute"));
+const dialog={innerHTML:"",showModal(){}};
+panel.shadowRoot={querySelector:()=>dialog};
+panel.data.set("p1:",{protocol:"iot",supports_fade:true});
+panel.openEditor(devices[0],{id:"fade",sact:2,s_light:{on_off:1,transition_period:60000}});
+assert.ok(dialog.innerHTML.includes('name="fade"'));
+assert.ok(dialog.innerHTML.includes('value="60" selected'));
+panel.data.set("q2:2",{protocol:"iot",supports_fade:false});
+panel.openEditor(devices[1]);
+assert.ok(!dialog.innerHTML.includes('name="fade"'));
 console.log("Frontend logic passed: legacy/SMART formatting, dates, solar, discovery, outlet targeting, failed reads, writes.");
