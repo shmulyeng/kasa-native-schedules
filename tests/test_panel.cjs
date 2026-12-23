@@ -10,12 +10,12 @@ const {chromium} = require("playwright");
   try {
     const page=await browser.newPage({viewport:{width:1200,height:900}});
     const errors=[];page.on("pageerror",e=>errors.push(e.message));
-    await page.route("http://kasa.test/", route=>route.fulfill({contentType:"text/html",body:"<!doctype html><html><body style='margin:0;font-family:Arial'><kasa-schedules-panel-v0-4-7></kasa-schedules-panel-v0-4-7></body></html>"}));
-    await page.route("http://kasa.test/kasa_schedule_assets/0.4.7/icon.png",r=>r.fulfill({contentType:"image/png",path:path.join(__dirname,"../custom_components/kasa_schedule/brand/icon.png")}));
+    await page.route("http://kasa.test/", route=>route.fulfill({contentType:"text/html",body:"<!doctype html><html><body style='margin:0;font-family:Arial'><kasa-schedules-panel-v0-4-8></kasa-schedules-panel-v0-4-8></body></html>"}));
+    await page.route("http://kasa.test/kasa_schedule_assets/0.4.8/icon.png",r=>r.fulfill({contentType:"image/png",path:path.join(__dirname,"../custom_components/kasa_schedule/brand/icon.png")}));
     await page.goto("http://kasa.test/");
     await page.addScriptTag({type:"module",content:fs.readFileSync(path.join(__dirname,"../custom_components/kasa_schedule/frontend/panel.js"),"utf8")});
     await page.evaluate(async()=>{
-      await customElements.whenDefined("kasa-schedules-panel-v0-4-7");
+      await customElements.whenDefined("kasa-schedules-panel-v0-4-8");
       const friday={id:"fri-on",name:"Friday Lights",enable:1,repeat:1,wday:[0,0,0,0,0,1,0],smin:960,stime_opt:0,sact:1};
       const smart={id:"night",enable:true,mode:"repeat",week_day:127,s_type:"normal",s_min:1380,desired_states:{on:false}};
       const rules={a:[friday], b:[smart], c:[]};
@@ -28,7 +28,7 @@ const {chromium} = require("playwright");
       ];
       const calls=[];
       window.mockCalls=calls;
-      document.querySelector("kasa-schedules-panel-v0-4-7").hass={user:{id:"test-user"},callWS:async msg=>{
+      document.querySelector("kasa-schedules-panel-v0-4-8").hass={user:{id:"test-user"},callWS:async msg=>{
         calls.push(msg);
         const d=msg.service_data, action=msg.service;
         if(action==="list_devices")return {response:{devices}};
@@ -99,8 +99,8 @@ const {chromium} = require("playwright");
     await page.getByRole("button",{name:/No floor assigned/}).click();
     // Cache remains available when a new panel instance mounts with discovery pending.
     await page.evaluate(()=>{
-      const old=document.querySelector("kasa-schedules-panel-v0-4-7"), original=old.hass;
-      const next=document.createElement("kasa-schedules-panel-v0-4-7");
+      const old=document.querySelector("kasa-schedules-panel-v0-4-8"), original=old.hass;
+      const next=document.createElement("kasa-schedules-panel-v0-4-8");
       old.replaceWith(next);
       next.hass={...original,callWS:msg=>msg.service==="list_devices"?new Promise(()=>{}):original.callWS(msg)};
     });

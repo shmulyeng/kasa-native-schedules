@@ -10,15 +10,16 @@ import importlib.util
 
 package = sys.modules.setdefault("kasa_schedule",ModuleType("kasa_schedule"))
 package.__path__ = [str(Path(__file__).resolve().parents[1]/"custom_components/kasa_schedule")]
-from kasa_schedule.jewish import Calendar, defaults, plan, programming_horizon
+from kasa_schedule.jewish import Calendar, defaults, plan, programming_horizon, normalize_template, validate_template
 from kasa_schedule.calendar_engine import CalendarEngine
 from kasa_schedule.backend import Backend, ScheduleError
 from test_backend import FakeDevice
 
 class FakeCalendar(Calendar):
     zone = timezone.utc
-    def __init__(self,holidays=()):
+    def __init__(self,holidays=(),candle=18,havdalah=72):
         self.holidays=set(holidays)
+        self.candle_offset,self.havdalah_offset=candle,havdalah
     def info(self,day):
         return SimpleNamespace(is_shabbat=day.weekday()==5,is_yom_tov=day in self.holidays,holidays=[])
     def zmanim(self,day):
@@ -26,7 +27,8 @@ class FakeCalendar(Calendar):
         return SimpleNamespace(zmanim={"shkia":SimpleNamespace(local=at(16,30)),
                                       "netz_hachama":SimpleNamespace(local=at(7)),
                                       "chatzot_hayom":SimpleNamespace(local=at(12))},
-                               candle_lighting=at(16,12),havdalah=at(17,42),
+                               candle_lighting=(at(16,30)+timedelta(minutes=self.havdalah_offset) if day+timedelta(days=1) in self.holidays and (day in self.holidays or day.weekday()==5) else at(16,30)-timedelta(minutes=self.candle_offset)),
+                               havdalah=at(16,30)+timedelta(minutes=self.havdalah_offset),
                                issur_melacha_in_effect=lambda now:False)
 
 def template(id,day_type,days,reference="fixed",turn_on=True,offset=0):
@@ -70,10 +72,97 @@ class TestJewish(unittest.TestCase):
         self.assertIn("yom_tov",cal.classify(date(2027,4,23))[0])
         self.assertNotIn("yom_tov",Calendar({**settings,"diaspora":False}).classify(date(2027,4,23))[0])
         self.assertTrue(cal.protected(datetime(2027,4,22,18,tzinfo=timezone.utc)))
+        # Real Pesach day two is Friday; overlap ends at candle lighting.
+        friday=date(2027,4,23)
+        boundary=cal.zmanim(friday).candle_lighting
+        self.assertTrue({"yom_tov","erev_shabbos"} <= cal.classify_at(boundary-timedelta(minutes=1))[0])
+        self.assertIn("shabbos",cal.classify_at(boundary)[0])
+        self.assertNotIn("erev_shabbos",cal.classify_at(boundary)[0])
+        self.assertNotIn("yom_tov",cal.classify_at(boundary)[0])
+        saturday=date(2027,4,24)
+        end=cal.zmanim(saturday).havdalah
+        self.assertIn("shabbos",cal.classify_at(end-timedelta(minutes=1))[0])
+        self.assertIn("motzei_shabbos",cal.classify_at(end)[0])
         rule=template("erev","erev",["wed"],"sunset",offset=-60)
         result=plan(cal,[rule],datetime(2027,4,14,tzinfo=timezone.utc),14)
         self.assertEqual(result["events"][0]["date"],"2027-04-21")
         self.assertEqual(result["events"][0]["time"],"18:42")
+
+    def test_execution_time_boundaries(self):
+        cal=FakeCalendar()
+        def labels(day,h,m=0):
+            return cal.classify_at(datetime(2027,4,day,h,m,tzinfo=timezone.utc))[0]
+        self.assertIn("erev_shabbos",labels(15,23)) # Thursday evening
+        self.assertIn("erev_shabbos",labels(16,16,11))
+        self.assertIn("shabbos",labels(16,16,12))
+        self.assertNotIn("erev_shabbos",labels(16,23))
+        self.assertIn("shabbos",labels(16,23))
+        self.assertIn("shabbos",labels(17,17,41))
+        self.assertNotIn("motzei_shabbos",labels(17,17,41))
+        self.assertIn("motzei_shabbos",labels(17,17,42))
+        self.assertNotIn("shabbos",labels(17,23))
+        self.assertIn("regular",labels(18,0))
+        changed=FakeCalendar(candle=30,havdalah=90)
+        self.assertIn("shabbos",changed.classify_at(datetime(2027,4,16,16,5,tzinfo=timezone.utc))[0])
+        self.assertIn("shabbos",changed.classify_at(datetime(2027,4,17,17,45,tzinfo=timezone.utc))[0])
+
+    def test_fixed_friday_night_and_saturday_night(self):
+        start=datetime(2027,4,16,tzinfo=timezone.utc)
+        cal=FakeCalendar()
+        shabbos={**template("shabbos","shabbos",["fri","sat"]),"time":"23:00"}
+        erev={**template("erev","erev_shabbos",["fri","sat"]),"time":"23:00"}
+        motzei={**template("motzei","motzei_shabbos",["fri","sat"]),"time":"23:00"}
+        out=plan(cal,[shabbos,erev,motzei],start,2)
+        self.assertEqual([(e["name"],e["date"]) for e in out["events"]],[("shabbos","2027-04-16"),("motzei","2027-04-17")])
+        self.assertFalse(out["errors"])
+        self.assertFalse(plan(cal,[{**shabbos,"days":["sat"]}],start,2)["events"])
+
+    def test_overlap_and_continuous_holy_days(self):
+        cal=FakeCalendar([date(2027,4,23),date(2027,4,24),date(2027,4,25)])
+        start=datetime(2027,4,23,tzinfo=timezone.utc)
+        rule=normalize_template(template("overlap","erev",["fri"]))
+        rule.update(day_types=["erev_shabbos","yom_tov"],time="12:00")
+        out=plan(cal,[rule],start,1)
+        self.assertEqual(len(out["events"]),1)
+        self.assertEqual(out["events"][0]["matched_day_types"],["erev_shabbos","yom_tov"])
+        self.assertEqual(out["events"][0]["day_type"],"Erev Shabbos · Yom Tov")
+        def labels(d,h):return cal.classify_at(datetime(2027,4,d,h,tzinfo=timezone.utc))[0]
+        self.assertTrue({"shabbos","yom_tov"} <= labels(24,12))
+        self.assertTrue({"shabbos","yom_tov"} <= labels(24,17))
+        self.assertIn("yom_tov",labels(24,23))
+        self.assertNotIn("shabbos",labels(24,23))
+        self.assertNotIn("motzei",labels(24,23))
+        self.assertIn("motzei_yom_tov",labels(25,23))
+
+    def test_relative_time_is_classified_after_offset(self):
+        cal=FakeCalendar()
+        start=datetime(2027,4,16,tzinfo=timezone.utc)
+        rules=[template("before","erev_shabbos",["fri"],"sunset",offset=-60),
+               template("after","shabbos",["fri"],"sunset",offset=60),
+               template("at candle lighting","shabbos",["fri"],"candle_lighting"),
+               template("at havdalah","motzei_shabbos",["sat"],"havdalah"),
+               template("cross midnight","shabbos",["sat"],"sunset",offset=480)]
+        out=plan(cal,rules,start,2)
+        self.assertFalse(out["errors"])
+        self.assertEqual([(e["name"],e["date"],e["time"]) for e in out["events"]],
+            [("before","2027-04-16","15:30"),("at candle lighting","2027-04-16","16:12"),
+             ("after","2027-04-16","17:30"),("cross midnight","2027-04-17","00:30"),
+             ("at havdalah","2027-04-17","17:42")])
+
+    def test_multi_day_template_migration_and_conflicts(self):
+        old=template("same-id","holy",["fri"])
+        new=normalize_template(old)
+        self.assertEqual(new["day_types"],["shabbos","yom_tov"])
+        self.assertEqual(new["id"],old["id"])
+        self.assertNotIn("day_type",new)
+        validate_template(new)
+        with self.assertRaises(ScheduleError):validate_template({**new,"day_types":[]})
+        cal=FakeCalendar([date(2027,4,23)])
+        start=datetime(2027,4,23,tzinfo=timezone.utc)
+        first={**new,"day_types":["erev_shabbos"],"time":"12:00"}
+        second={**first,"id":"second","day_types":["yom_tov"]}
+        self.assertEqual(len(plan(cal,[first,second],start,1)["events"]),1)
+        self.assertTrue(plan(cal,[first,{**second,"turn_on":False}],start,1)["errors"])
 
     def test_conflicting_actions_and_duplicate_deduplication(self):
         cal=FakeCalendar()

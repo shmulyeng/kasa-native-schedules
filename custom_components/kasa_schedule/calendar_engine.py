@@ -5,7 +5,7 @@ from datetime import datetime, timezone, timedelta
 from uuid import uuid4
 
 from .backend import ScheduleError
-from .jewish import Calendar, defaults, plan, programming_horizon, validate_template
+from .jewish import Calendar, defaults, plan, programming_horizon, validate_template, normalize_template
 
 def target_key(device_id, outlet=None):
     return f"{device_id}:{outlet or ''}"
@@ -21,6 +21,9 @@ class CalendarEngine:
         saved = await self.store.async_load()
         if saved:
             self.data.update(saved)
+        # IDs and native ownership records are unchanged. Normalize legacy
+        # shortcuts in memory and persist with the next ordinary save.
+        self.data["templates"] = [normalize_template(t) for t in self.data["templates"]]
 
     async def save(self):
         await self.store.async_save(deepcopy(self.data))
@@ -55,6 +58,7 @@ class CalendarEngine:
                 if data.get("template"):
                     rule = {**data["template"],"id":data["template"].get("id") or "preview","enabled":True}
                     validate_template(rule)
+                    rule = normalize_template(rule)
                     templates = [t for t in templates if t["id"] != rule["id"]] + [rule]
                 now = datetime.now(timezone.utc)
                 return await self.hass.async_add_executor_job(plan,calendar,templates,now,data.get("days",14))
@@ -64,6 +68,7 @@ class CalendarEngine:
             if action == "calendar_save":
                 rule = dict(data["template"])
                 validate_template(rule)
+                rule = normalize_template(rule)
                 rule_id = rule.get("id")
                 if rule_id and not any(t["id"] == rule_id for t in self.data["templates"]):
                     raise ScheduleError("Calendar template no longer exists")

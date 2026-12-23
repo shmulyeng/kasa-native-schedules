@@ -1,5 +1,5 @@
 /* Kasa Native Schedules — no external JS or CSS dependencies. */
-const PANEL_VERSION = "0.4.7";
+const PANEL_VERSION = "0.4.8";
 const PANEL_ELEMENT = "kasa-schedules-panel-v"+PANEL_VERSION.replaceAll(".","-");
 const DAYS = ["sun","mon","tue","wed","thu","fri","sat"];
 const LABELS = ["S","M","T","W","T","F","S"];
@@ -30,7 +30,16 @@ function groupDevices(devices, nameOf=d=>d.alias||d.model||"Unnamed device") {
     ...f,rooms:[...f.rooms.values()].sort((a,b)=>(a.key==="__no_room")-(b.key==="__no_room")||sortName(a,b)).map(r=>({...r,devices:r.devices.sort((a,b)=>nameOf(a).localeCompare(nameOf(b),undefined,{numeric:true,sensitivity:"base"}))}))
   }));
 }
-const CAL_TYPES={regular:"Regular weekday",erev:"Erev Shabbos or Yom Tov",erev_shabbos:"Erev Shabbos",erev_yom_tov:"Erev Yom Tov",shabbos:"Shabbos",yom_tov:"Yom Tov",holy:"Shabbos or Yom Tov",motzei:"Motzei Shabbos or Yom Tov",motzei_shabbos:"Motzei Shabbos",motzei_yom_tov:"Motzei Yom Tov",chol_hamoed:"Chol Hamoed",holiday:"Specific Jewish holiday"};
+const CAL_TYPES={regular:"Regular weekday",erev_shabbos:"Erev Shabbos",erev_yom_tov:"Erev Yom Tov",shabbos:"Shabbos",yom_tov:"Yom Tov",motzei_shabbos:"Motzei Shabbos",motzei_yom_tov:"Motzei Yom Tov",chol_hamoed:"Chol Hamoed",holiday:"Specific Jewish holiday"};
+const PRIMARY_CAL_TYPES=["regular","erev_shabbos","erev_yom_tov","shabbos","yom_tov"];
+const LEGACY_CAL_TYPES={erev:["erev_shabbos","erev_yom_tov"],holy:["shabbos","yom_tov"],motzei:["motzei_shabbos","motzei_yom_tov"]};
+const calendarTypes=t=>[...new Set((t?.day_types||[t?.day_type||"erev_shabbos"]).flatMap(v=>LEGACY_CAL_TYPES[v]||[v]))];
+const calendarTypeLabel=t=>calendarTypes(t).map(v=>CAL_TYPES[v]||v).join(" · ");
+const calendarTypePicker=(types=[])=>{
+  const option=k=>`<label class="cal-day-option"><input type="checkbox" name="day_types" value="${esc(k)}" ${types.includes(k)?"checked":""}><span>${esc(CAL_TYPES[k])}</span></label>`;
+  const extra=Object.keys(CAL_TYPES).filter(k=>!PRIMARY_CAL_TYPES.includes(k));
+  return `<fieldset class="field fieldset cal-type-picker"><legend>Calendar day types</legend><div class="cal-day-grid">${PRIMARY_CAL_TYPES.map(option).join("")}</div><details class="cal-other-types" ${extra.some(k=>types.includes(k))?"open":""}><summary>Other day types</summary><div class="cal-day-grid">${extra.map(option).join("")}</div></details><div class="muted">Select any number. Matches use candle lighting and Havdalah, not midnight. Overlapping types run once.</div></fieldset>`;
+};
 const CAL_REFS={fixed:"Fixed time",sunset:"Sunset",sunrise:"Sunrise",candle_lighting:"Candle lighting",havdalah:"Havdalah",chatzos:"Chatzos"};
 const FADE_PRESETS = [0,1,5,15,30,60,300,600,900,1800,2700,3600];
 const fadeLabel = seconds => seconds === 0 ? "Instant" : seconds >= 60 && seconds % 60 === 0
@@ -76,6 +85,12 @@ const styles = `
 .cal-short {font-size:12px;color:var(--secondary-text-color,#687281);margin:6px 0;}
 .cal-preview-draft {max-height:240px;overflow:auto;}
 #calendar-pane {margin-bottom:16px;}
+.cal-day-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin:5px 0;}
+.cal-type-picker > .cal-day-grid > label:first-child {grid-column:1/-1;}
+.cal-day-option {display:flex;align-items:center;gap:8px;min-width:0;padding:9px 8px;border:1px solid var(--divider-color,#d6d9df);border-radius:8px;background:var(--card-background-color,#fff);font-size:13px;cursor:pointer;}
+.cal-day-option:has(input:checked) {background:color-mix(in srgb,var(--primary-color,#0288d1) 12%,var(--card-background-color,#fff));border-color:var(--primary-color,#0288d1);}
+.cal-day-option input {margin:0;flex:none;accent-color:var(--primary-color,#0288d1);width:17px;height:17px;}
+.cal-other-types {margin:5px 0 7px;}
 .cal-type-badge {color:var(--primary-color,#0288d1);font-weight:600;font-size:12px;}
 
 :host { display:block; background:var(--primary-background-color,#f4f5f7); color:var(--primary-text-color,#18202a); min-height:100%; font:inherit; }
@@ -267,7 +282,7 @@ class KasaSchedulesPanel extends HTMLElement {
   }
   calendarTarget(t){return this.devices.find(d=>d.device_id===t.device_id&&(d.outlet??null)===(t.outlet??null));}
   calendarName(t){const d=this.calendarTarget(t);return d?this.deviceName(d):"Unavailable device";}
-  calendarSummary(t){return (CAL_TYPES[t.day_type]||t.day_type)+" · "+(t.reference==="fixed"?prettyClock(t.time):((t.offset?Math.abs(t.offset)+" min "+(t.offset<0?"before ":"after "):"")+(CAL_REFS[t.reference]||t.reference)))}
+  calendarSummary(t){return calendarTypeLabel(t)+" · "+(t.reference==="fixed"?prettyClock(t.time):((t.offset?Math.abs(t.offset)+" min "+(t.offset<0?"before ":"after "):"")+(CAL_REFS[t.reference]||t.reference)))}
   isManaged(d,r){
     const k=d.device_id+":"+(d.outlet??"");
     return Object.values(this.calendarState?.owned?.[k]?.rules||{}).some(v=>String(v.id)===String(r.id));
@@ -325,9 +340,9 @@ class KasaSchedulesPanel extends HTMLElement {
     dialog.innerHTML=`<h3>${t?"Edit":"New"} calendar schedule</h3><form id="calendar-editor">
       <div class="field"><label for="cal-device">Device</label><select id="cal-device" name="device" required>${t&&!target?'<option value="" selected disabled>Original device unavailable</option>':""}${this.devices.filter(d=>d.device_id).map(d=>`<option value="${esc(this.id(d))}" ${target===d?"selected":""}>${esc(this.deviceName(d))}</option>`).join("")}</select></div>
       <div class="field"><label for="cal-name">Schedule name</label><input id="cal-name" name="name" maxlength="64" required value="${esc(t?.name||"")}" placeholder="Erev Shabbos lights"></div>
-      <div class="field"><label for="cal-type">Day type (local civil date)</label><select name="day_type" id="cal-type">${opt(CAL_TYPES,t?.day_type||"erev")}</select></div>
-      <div class="field cal-holiday" ${t?.day_type==="holiday"?"":"hidden"}><label for="cal-holiday">Holiday identifier</label><input id="cal-holiday" name="holiday" value="${esc(t?.holiday||"")}" placeholder="e.g. rosh_hashana_i"></div>
-      <fieldset class="field fieldset"><legend>Days of week</legend><div class="week">${DAYS.map((d,i)=>`<label title="${FULL_DAYS[i]}"><input name="days" type="checkbox" value="${d}" aria-label="${FULL_DAYS[i]}" ${(!t||t.days.includes(d))?"checked":""}><span>${LABELS[i]}</span></label>`).join("")}</div></fieldset>
+      ${calendarTypePicker(calendarTypes(t))}
+      <div class="field cal-holiday" ${calendarTypes(t).includes("holiday")?"":"hidden"}><label for="cal-holiday">Holiday identifier</label><input id="cal-holiday" name="holiday" value="${esc(t?.holiday||"")}" placeholder="e.g. rosh_hashana_i"></div>
+      <fieldset class="field fieldset"><legend>Civil weekdays</legend><div class="muted">Friday night is Friday; select all days to include every occurrence.</div><div class="week">${DAYS.map((d,i)=>`<label title="${FULL_DAYS[i]}"><input name="days" type="checkbox" value="${d}" aria-label="${FULL_DAYS[i]}" ${(!t||t.days.includes(d))?"checked":""}><span>${LABELS[i]}</span></label>`).join("")}</div></fieldset>
       <div class="field"><label for="cal-reference">Time reference</label><select name="reference" id="cal-reference">${opt(CAL_REFS,t?.reference||"sunset")}</select></div>
       <div class="field cal-fixed" ${t?.reference==="fixed"?"":"hidden"}><label for="cal-time">Local time</label><input id="cal-time" name="time" type="time" value="${esc(t?.time||"18:00")}"></div>
       <div class="field cal-offset" ${t?.reference==="fixed"?"hidden":""}><label for="cal-minutes">Offset (minutes)</label><div style="display:flex;gap:8px"><input id="cal-minutes" name="minutes" type="number" min="0" max="720" value="${Math.abs(t?.offset??-60)}" required style="flex:1"><select name="direction"><option value="-1" ${(t?.offset??-60)<0?"selected":""}>Before</option><option value="1" ${(t?.offset??-60)>=0?"selected":""}>After</option></select></div></div>
@@ -341,12 +356,13 @@ class KasaSchedulesPanel extends HTMLElement {
   calendarDraft(form){
     const f=new FormData(form),native=form.id==="editor",d=native?this.editor?.device:this.devices.find(d=>this.id(d)===f.get("device"));
     if(!d)throw Error("Select a device");
-    const name=f.get("name").trim(),days=f.getAll("days"),reference=f.get("reference"),type=native?f.get("mode").slice(4):f.get("day_type");
+    const name=f.get("name").trim(),days=f.getAll("days"),reference=f.get("reference"),types=f.getAll("day_types");
     if(!name||!days.length)throw Error("Enter a name and select weekdays");
-    const draft={...this.target(d),name,day_type:type,days,reference,offset:reference==="fixed"?0:Number(f.get("minutes"))*Number(f.get("direction")),turn_on:f.get("power")==="on",enabled:f.has("enabled")};
+    if(!types.length)throw Error("Select at least one calendar day type");
+    const draft={...this.target(d),name,day_types:types,days,reference,offset:reference==="fixed"?0:Number(f.get("minutes"))*Number(f.get("direction")),turn_on:f.get("power")==="on",enabled:f.has("enabled")};
     if(!native&&this.calendarEditing)draft.id=this.calendarEditing.id;
     if(reference==="fixed")draft.time=f.get("time");
-    if(type==="holiday")draft.holiday=f.get("holiday").trim();
+    if(types.includes("holiday")){draft.holiday=f.get("holiday").trim();if(!draft.holiday)throw Error("Specify a holiday identifier");}
     if(f.get("fade")!=null&&f.get("fade")!=="")draft.fade_seconds=Number(f.get("fade"));
     return draft;
   }
@@ -431,14 +447,15 @@ class KasaSchedulesPanel extends HTMLElement {
   input(e){if(e.target.id==="search"){this.search=e.target.value;this.renderList();}}
   change(e){
     if(e.target.id==="filter"){this.filter=e.target.value;this.renderList();}
-    if(e.target.name==="day_type"&&e.target.form?.id==="calendar-editor")e.target.form.querySelector(".cal-holiday").hidden=e.target.value!=="holiday";
+    if(e.target.name==="day_types"&&e.target.form){const f=e.target.form,field=f.querySelector(".cal-holiday, .calendar-holiday");if(field)field.hidden=!new FormData(f).getAll("day_types").includes("holiday");}
     if(e.target.name==="reference"&&e.target.form?.id==="calendar-editor"){e.target.form.querySelector(".cal-fixed").hidden=e.target.value!=="fixed";e.target.form.querySelector(".cal-offset").hidden=e.target.value==="fixed";}
     if(e.target.name==="mode"){this.updateEditorMode(e.target.form);}
     if(e.target.name==="reference"&&e.target.form?.id==="editor")this.updateEditorMode(e.target.form);
   }
   updateEditorMode(f){
-    const mode=f.elements.mode.value, cal=mode.startsWith("cal:"), ref=f.elements.reference?.value||"fixed";
+    const mode=f.elements.mode.value, cal=mode==="calendar", ref=f.elements.reference?.value||"fixed";
     f.querySelector(".weekfield").hidden=mode!=="weekly"&&!cal;
+    f.querySelector(".weekfield legend").textContent=cal?"Civil weekdays":"Days of week";
     f.querySelector(".datefield").hidden=mode!=="once";
     const fields=f.querySelector(".calendar-fields");if(fields)fields.hidden=!cal;
     const time=f.querySelector(".native-time");if(time)time.hidden=cal&&ref!=="fixed";
@@ -447,9 +464,9 @@ class KasaSchedulesPanel extends HTMLElement {
     const nameLabel=f.querySelector('label[for="rule-name"]');if(nameLabel)nameLabel.textContent=cal?"Schedule name":"Name (optional)";
     const enabledLabel=f.querySelector(".enabled-label");if(enabledLabel)enabledLabel.textContent=cal?"Enabled calendar schedule":"Enabled on device";
     const offset=f.querySelector(".calendar-offset");if(offset)offset.hidden=ref==="fixed";
-    const holiday=f.querySelector(".calendar-holiday");if(holiday)holiday.hidden=mode!=="cal:holiday";
+    const holiday=f.querySelector(".calendar-holiday");if(holiday)holiday.hidden=!cal||!new FormData(f).getAll("day_types").includes("holiday");
     const preview=f.querySelector(".new-cal-preview");if(preview)preview.hidden=!cal;
-    const hint=f.querySelector(".editor-hint");if(hint)hint.textContent=cal?"Calendar-managed: dated actions are programmed by Home Assistant. Enable to include this schedule in programming.":"New rules default to disabled so you can verify the device first.";
+    const hint=f.querySelector(".editor-hint");if(hint)hint.textContent=cal?"Calendar-managed: weekdays refer to the actual execution date. Select all weekdays to match Friday night Shabbos, for example.":"New rules default to disabled so you can verify the device first.";
   }
   deviceFrom(el){return this.devices.find(d=>this.id(d)===el.dataset.device);}
   async click(e){
@@ -528,8 +545,8 @@ class KasaSchedulesPanel extends HTMLElement {
     const mode=rule?(r.repeat?"weekly":r.date?"once":"keep"):"weekly";
     dialog.innerHTML=`<h3>${rule?"Edit schedule":"New schedule"}</h3><div class="muted">${esc(this.deviceName(d))}</div>
       <form id="editor"><div class="field" ${(this.data.get(this.id(d))?.protocol==="smart"&&!r.name&&(rule||!this.calendarEnabled()))?"hidden":""}><label for="rule-name">Name (optional)</label><input id="rule-name" name="name" maxlength="64" value="${esc(r.name)}" placeholder="e.g. Shabbos lights"></div>
-      <div class="field"><label for="mode">Schedule type</label><select id="mode" name="mode">${rule?'<option value="keep" '+(mode==="keep"?"selected":"")+'>Keep existing</option>':""}<option value="weekly" ${mode==="weekly"?"selected":""}>Weekly</option><option value="once" ${mode==="once"?"selected":""}>One-time date</option>${!rule&&this.calendarEnabled()?'<optgroup label="Jewish calendar">'+Object.entries(CAL_TYPES).map(([k,v])=>'<option value="cal:'+esc(k)+'">'+esc(v)+'</option>').join("")+'</optgroup>':""}</select></div>
-      ${!rule&&this.calendarEnabled()?`<div class="calendar-fields" hidden><div class="field"><label for="new-ref">Time reference</label><select name="reference" id="new-ref">${Object.entries(CAL_REFS).map(([k,v])=>'<option value="'+esc(k)+'">'+esc(v)+'</option>').join("")}</select></div><div class="field calendar-offset" hidden><label for="new-offset">Offset (minutes)</label><div style="display:flex;gap:8px"><input id="new-offset" name="minutes" type="number" min="0" max="720" value="60" style="flex:1"><select name="direction"><option value="-1">Before</option><option value="1">After</option></select></div></div><div class="field calendar-holiday" hidden><label for="new-holiday">Holiday identifier</label><input id="new-holiday" name="holiday" placeholder="e.g. rosh_hashana_i"></div></div>`:""}
+      <div class="field"><label for="mode">Schedule type</label><select id="mode" name="mode">${rule?'<option value="keep" '+(mode==="keep"?"selected":"")+'>Keep existing</option>':""}<option value="weekly" ${mode==="weekly"?"selected":""}>Weekly</option><option value="once" ${mode==="once"?"selected":""}>One-time date</option>${!rule&&this.calendarEnabled()?'<option value="calendar">Jewish calendar</option>':""}</select></div>
+      ${!rule&&this.calendarEnabled()?`<div class="calendar-fields" hidden>${calendarTypePicker()}<div class="field"><label for="new-ref">Time reference</label><select name="reference" id="new-ref">${Object.entries(CAL_REFS).map(([k,v])=>'<option value="'+esc(k)+'">'+esc(v)+'</option>').join("")}</select></div><div class="field calendar-offset" hidden><label for="new-offset">Offset (minutes)</label><div style="display:flex;gap:8px"><input id="new-offset" name="minutes" type="number" min="0" max="720" value="60" style="flex:1"><select name="direction"><option value="-1">Before</option><option value="1">After</option></select></div></div><div class="field calendar-holiday" hidden><label for="new-holiday">Holiday identifier</label><input id="new-holiday" name="holiday" placeholder="e.g. rosh_hashana_i"></div></div>`:""}
       <div class="field native-time"><label for="rule-time">Time ${rule?"(leave blank to preserve device-defined timing)":""}</label><input type="time" id="rule-time" name="time" value="${esc(r.time)}" ${rule?"":"required"}></div>
       <div class="field"><label for="power">Action</label><select name="power" id="power">${r.on===undefined?'<option value="keep">Keep existing</option>':""}<option value="on" ${r.on===true?"selected":""}>Turn ON</option><option value="off" ${r.on===false?"selected":""}>Turn OFF</option></select></div>
       ${canFade?`<div class="field"><label for="fade">Fade rate</label><select id="fade" name="fade">
@@ -573,7 +590,7 @@ class KasaSchedulesPanel extends HTMLElement {
     const fd=new FormData(e.target), fields={};
     const name=fd.get("name").trim(), time=fd.get("time"), on=fd.get("power"), mode=fd.get("mode"), days=fd.getAll("days"), date=fd.get("date"), active=fd.has("enabled");
     const fail=msg=>{e.target.querySelector("#form-error").textContent=msg;};
-    if(mode.startsWith("cal:")){
+    if(mode==="calendar"){
       if(rule||!this.calendarEnabled())return fail("Calendar options are not enabled or this is an existing native rule.");
       try{await this.calendarAction("calendar_save",{template:this.calendarDraft(e.target)});this.shadowRoot.querySelector("dialog").close();}
       catch(err){fail(this.errorText(err));}return;
@@ -680,7 +697,7 @@ class KasaSchedulesPanel extends HTMLElement {
     const next=this.calendarPreview?.events?.find(e=>e.template_id===t.id);
     const disabled=this.calendarBusy?"disabled":"";
     const btn=(action,label,extra="")=>`<button data-action="${action}" data-template="${esc(t.id)}" ${extra} ${disabled}>${label}</button>`;
-    return `<div class="rule calendar-rule ${t.enabled?"":"disabled-rule"}"><div class="rule-identity"><div class="rule-time-box"><div class="rule-time">${esc(when)}</div><div class="rule-sub"><span class="status ${t.turn_on?"good":""}">${t.turn_on?"ON":"OFF"}</span>${t.fade_seconds!=null?'<span class="muted">Fade: '+esc(fadeLabel(t.fade_seconds))+'</span>':""}</div></div><div class="rule-main"><div class="rule-name">${esc(t.name)}</div><div class="cal-type-badge">${esc(CAL_TYPES[t.day_type]||t.day_type)}</div></div></div><div class="rule-week"><div class="days" role="group" aria-label="Scheduled weekdays">${DAYS.map((day,i)=>`<span class="day ${t.days.includes(day)?"active":""}" title="${FULL_DAYS[i]}">${LABELS[i]}</span>`).join("")}</div><div class="cal-short">${next?"Next: "+esc(prettyDate(next.date))+" · "+esc(prettyClock(next.time)):"Calendar-managed · "+(t.enabled?"awaiting next matching date":"disabled")}</div></div><div class="rule-actions"><span class="status ${t.enabled?"good":""}">${t.enabled?"Enabled":"Disabled"}</span><div class="row-controls">${btn("calendar-toggle",t.enabled?"Disable":"Enable")}${btn("calendar-edit","Edit")}${btn("calendar-delete","Delete",'class="danger"')}</div></div></div>`;
+    return `<div class="rule calendar-rule ${t.enabled?"":"disabled-rule"}"><div class="rule-identity"><div class="rule-time-box"><div class="rule-time">${esc(when)}</div><div class="rule-sub"><span class="status ${t.turn_on?"good":""}">${t.turn_on?"ON":"OFF"}</span>${t.fade_seconds!=null?'<span class="muted">Fade: '+esc(fadeLabel(t.fade_seconds))+'</span>':""}</div></div><div class="rule-main"><div class="rule-name">${esc(t.name)}</div><div class="cal-type-badge">${esc(calendarTypeLabel(t))}</div></div></div><div class="rule-week"><div class="days" role="group" aria-label="Scheduled weekdays">${DAYS.map((day,i)=>`<span class="day ${t.days.includes(day)?"active":""}" title="${FULL_DAYS[i]}">${LABELS[i]}</span>`).join("")}</div><div class="cal-short">${next?"Next: "+esc(prettyDate(next.date))+" · "+esc(prettyClock(next.time)):"Calendar-managed · "+(t.enabled?"awaiting next matching date":"disabled")}</div></div><div class="rule-actions"><span class="status ${t.enabled?"good":""}">${t.enabled?"Enabled":"Disabled"}</span><div class="row-controls">${btn("calendar-toggle",t.enabled?"Disable":"Enable")}${btn("calendar-edit","Edit")}${btn("calendar-delete","Delete",'class="danger"')}</div></div></div>`;
   }
   ruleRow(d,r,locked){
     const v=ruleView(r), id=this.id(d), managed=this.isManaged(d,r);

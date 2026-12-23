@@ -1,10 +1,37 @@
-"""Calendar planning; dates are civil local dates, independent of any HA entity."""
+"""Plan local device actions using configured Jewish observance boundaries."""
 from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 from .backend import ScheduleError
 
-DAY_TYPES = ("regular", "erev", "erev_shabbos", "erev_yom_tov", "shabbos", "yom_tov",
-             "holy", "motzei", "motzei_shabbos", "motzei_yom_tov", "chol_hamoed", "holiday")
+INDIVIDUAL_DAY_TYPES = ("regular", "erev_shabbos", "erev_yom_tov", "shabbos", "yom_tov",
+                        "motzei_shabbos", "motzei_yom_tov", "chol_hamoed", "holiday")
+LEGACY_DAY_TYPES = {"erev": ("erev_shabbos", "erev_yom_tov"),
+                    "holy": ("shabbos", "yom_tov"),
+                    "motzei": ("motzei_shabbos", "motzei_yom_tov")}
+DAY_TYPES = INDIVIDUAL_DAY_TYPES + tuple(LEGACY_DAY_TYPES)
+PRIMARY_TYPES = ("erev_shabbos", "erev_yom_tov", "shabbos", "yom_tov")
+
+
+def selected_day_types(rule):
+    """Expand old shorthand without changing its original OR semantics."""
+    if "day_types" in rule and "day_type" in rule:
+        raise ScheduleError("Specify day_types or legacy day_type, not both")
+    raw = rule.get("day_types", [rule.get("day_type")])
+    if not isinstance(raw, (list, tuple)) or not raw:
+        raise ScheduleError("Select at least one calendar day type")
+    expanded = set()
+    for value in raw:
+        if value not in DAY_TYPES:
+            raise ScheduleError("Invalid calendar day type")
+        expanded.update(LEGACY_DAY_TYPES.get(value, (value,)))
+    return [value for value in INDIVIDUAL_DAY_TYPES if value in expanded]
+
+
+def normalize_template(rule):
+    """Return a copy with canonical individual day types while keeping its ID."""
+    values = selected_day_types(rule)
+    return {**{key: value for key, value in rule.items() if key != "day_type"}, "day_types": values}
+
 REFERENCES = ("fixed", "sunset", "sunrise", "candle_lighting", "havdalah", "chatzos")
 WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 LABELS = {"regular":"Regular weekday","erev":"Erev Shabbos / Yom Tov","erev_shabbos":"Erev Shabbos",
@@ -46,16 +73,21 @@ class Calendar:
         from hdate import HDateInfo, Location, Zmanim
         self.info_class, self.zman_class = HDateInfo, Zmanim
         self.settings = settings
+        self._info_cache, self._zmanim_cache = {}, {}
         self.zone = ZoneInfo(settings["time_zone"])
         self.location = Location(name="Home", latitude=settings["latitude"], longitude=settings["longitude"],
                                  timezone=self.zone, altitude=settings["elevation"], diaspora=settings["diaspora"])
 
     def info(self, day):
-        return self.info_class(day, diaspora=self.settings["diaspora"])
+        if day not in self._info_cache:
+            self._info_cache[day] = self.info_class(day, diaspora=self.settings["diaspora"])
+        return self._info_cache[day]
 
     def zmanim(self, day):
-        return self.zman_class(day, self.location, candle_lighting_offset=self.settings["candle_offset"],
-                               havdalah_offset=self.settings["havdalah_offset"])
+        if day not in self._zmanim_cache:
+            self._zmanim_cache[day] = self.zman_class(day, self.location, candle_lighting_offset=self.settings["candle_offset"],
+                                                   havdalah_offset=self.settings["havdalah_offset"])
+        return self._zmanim_cache[day]
 
     def protected(self, now):
         return self.zmanim(now.astimezone(self.zone).date()).issur_melacha_in_effect(now.astimezone(self.zone))
@@ -81,6 +113,43 @@ class Calendar:
         if not labels & {"holy","erev","chol_hamoed"}: labels.add("regular")
         return labels, holidays
 
+    def classify_at(self, when):
+        """Classify the execution instant, not the civil date of the reference.
+
+        Enter holy days at configured candle lighting, leave an uninterrupted
+        holy block at configured havdalah, and otherwise roll the Hebrew date
+        at sunset. For holy-to-holy transitions use hdate's candle-lighting
+        boundary (which may be after sunset). No motzei inside a holy block.
+        """
+        when = when.astimezone(self.zone)
+        day = when.date()
+        tomorrow = day + timedelta(days=1)
+        today_labels, today_holidays = self.classify(day)
+        next_labels, next_holidays = self.classify(tomorrow)
+        z = self.zmanim(day)
+        today_holy = "holy" in today_labels
+        next_holy = "holy" in next_labels
+        if next_holy:
+            boundary = z.candle_lighting
+        elif today_holy:
+            boundary = z.havdalah
+        else:
+            boundary = z.zmanim["shkia"].local
+        if boundary is None or boundary.tzinfo is None:
+            raise ScheduleError(f"Jewish day boundary is unavailable for {day}")
+        if when >= boundary:
+            labels, holidays = set(next_labels), next_holidays
+            # Motzei is the evening following the end of the holy block.
+            if today_holy and not next_holy:
+                labels.update(today_labels & {"motzei", "motzei_shabbos", "motzei_yom_tov"})
+                labels.discard("regular")
+        else:
+            labels, holidays = set(today_labels), today_holidays
+        # Civil-date classification includes potential Motzei, not actual Motzei.
+        if not (today_holy and not next_holy and when >= boundary):
+            labels -= {"motzei", "motzei_shabbos", "motzei_yom_tov"}
+        return labels, holidays
+
     def at(self, day, rule):
         ref = rule["reference"]
         if ref == "fixed":
@@ -89,6 +158,12 @@ class Calendar:
             if value.astimezone(timezone.utc).astimezone(self.zone).replace(tzinfo=None) != value.replace(tzinfo=None) or value.utcoffset() != value.replace(fold=1).utcoffset():
                 raise ScheduleError("Fixed time falls in a daylight-saving clock transition")
         else:
+            # Candle lighting and Havdalah are absent on ordinary days; an
+            # unavailable reference there is not a failed schedule.
+            if ref == "candle_lighting" and "holy" not in self.classify(day + timedelta(days=1))[0]:
+                return None
+            if ref == "havdalah" and "motzei" not in self.classify(day)[0]:
+                return None
             z = self.zmanim(day)
             key = {"sunset":"shkia","sunrise":"netz_hachama","chatzos":"chatzot_hayom"}.get(ref)
             value = z.zmanim[key].local if key else getattr(z, ref)
@@ -108,28 +183,38 @@ def plan(calendar, templates, now, days=14):
     """Return deterministic dated actions, deduplicate equal actions, reject contradictions."""
     now = now.astimezone(calendar.zone)
     events, errors = {}, []
-    for n in range(-1, days):
+    rules = [(rule, selected_day_types(rule)) for rule in templates]
+    for n in range(-1, days + 1):
         day = now.date() + timedelta(days=n)
-        labels, holidays = calendar.classify(day)
-        for rule in templates:
-            if not rule["enabled"] or WEEKDAYS[day.weekday()] not in rule["days"] or rule["day_type"] not in labels:
+        for rule, types in rules:
+            if not rule["enabled"]:
                 continue
-            if rule["day_type"] == "holiday" and rule.get("holiday") not in holidays:
+            # Fixed times never cross midnight; skip unrelated civil weekdays.
+            if rule["reference"] == "fixed" and (n < 0 or n >= days or WEEKDAYS[day.weekday()] not in rule["days"]):
                 continue
             try:
                 when = calendar.at(day, rule)
+                if when is None or when <= now or when.date() >= now.date() + timedelta(days=days):
+                    continue
+                if WEEKDAYS[when.weekday()] not in rule["days"]:
+                    continue
+                labels, holidays = calendar.classify_at(when)
             except (ScheduleError, ValueError, KeyError) as exc:
                 errors.append(f"{rule['name']} · {day}: {exc}")
                 continue
-            if when <= now or when.date() >= now.date() + timedelta(days=days):
+            matched = set(types) & labels
+            if "holiday" in matched and rule.get("holiday") not in holidays:
+                matched.discard("holiday")
+            if not matched:
                 continue
             key = (rule["device_id"], rule.get("outlet"), when.isoformat())
-            label = LABELS[rule["day_type"]]
-            if rule["day_type"] == "erev":
-                label = "Erev Shabbos & Yom Tov" if {"erev_shabbos","erev_yom_tov"} <= labels else "Erev Yom Tov" if "erev_yom_tov" in labels else "Erev Shabbos"
+            # Show all applicable primary categories on an overlapping day.
+            display_types = matched | (set(PRIMARY_TYPES) & labels)
+            label = " · ".join(LABELS[t] for t in INDIVIDUAL_DAY_TYPES if t in display_types)
             event = {"key": "|".join(str(v) for v in key), "device_id":rule["device_id"],
                      "outlet":rule.get("outlet"), "when":when.isoformat(), "date":when.date().isoformat(),
                      "time":when.strftime("%H:%M"), "day_type":label,
+                     "matched_day_types":[t for t in INDIVIDUAL_DAY_TYPES if t in matched],
                      "name":rule["name"], "turn_on":rule["turn_on"], "template_id":rule["id"]}
             if "fade_seconds" in rule: event["fade_seconds"] = rule["fade_seconds"]
             old = events.get(key)
@@ -154,5 +239,6 @@ def validate_template(rule):
         minutes(rule.get("time",""))
         if rule["offset"]:
             raise ScheduleError("Fixed times do not support offsets")
-    if rule["day_type"] == "holiday" and not rule.get("holiday"):
+    types = selected_day_types(rule)
+    if "holiday" in types and not rule.get("holiday"):
         raise ScheduleError("Specify a holiday identifier")

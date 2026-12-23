@@ -18,7 +18,7 @@ from .backend import Backend, ScheduleError
 from .const import DAYS, DOMAIN
 from .discovery import discover_devices
 from .calendar_engine import CalendarEngine, target_key
-from .jewish import DAY_TYPES, REFERENCES
+from .jewish import DAY_TYPES, INDIVIDUAL_DAY_TYPES, REFERENCES
 
 _LOGGER = logging.getLogger(__name__)
 SCHEDULABLE_KINDS = {"plug", "wallswitch", "dimmer", "switch", "outlet", "fan"}
@@ -39,7 +39,8 @@ CALENDAR_TEMPLATE = vol.Schema({
     **TARGET,
     vol.Optional("id"): cv.string,
     vol.Required("name"): vol.All(cv.string, vol.Length(min=1,max=64)),
-    vol.Required("day_type"): vol.In(DAY_TYPES),
+    vol.Exclusive("day_type", "day_selection"): vol.In(DAY_TYPES),
+    vol.Exclusive("day_types", "day_selection"): vol.All([vol.In(INDIVIDUAL_DAY_TYPES)], vol.Length(min=1, max=len(INDIVIDUAL_DAY_TYPES))),
     vol.Required("days"): vol.All([vol.In(DAYS)],vol.Length(min=1,max=7)),
     vol.Required("reference"): vol.In(REFERENCES),
     vol.Optional("time"): cv.string,
