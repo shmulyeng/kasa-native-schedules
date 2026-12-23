@@ -1,5 +1,5 @@
 # Kasa Native Schedules for Home Assistant
-Version 0.1.0 — experimental initial release
+Version 0.2.0 — beta with Home Assistant sidebar panel
 
 Manage schedules stored inside TP-Link Kasa switches and outlets. This is a companion integration to the built-in **TP-Link Smart Home** integration, not a replacement. It uses that integration's already authenticated python-kasa device connection (including newer encrypted connections when supported by the installed Home Assistant version). No additional cloud account or credentials are collected.
 
@@ -19,6 +19,19 @@ On Home Assistant 2026.11 or later, go to **Settings → Marketplace → Add fro
 7. Run **List schedules** on one switch. Test a single disabled schedule before relying on this integration for unattended lighting.
 
 No schedule is automatically created, enabled, or changed upon installation.
+
+## Kasa Schedules sidebar
+
+After installation or an update, restart Home Assistant if prompted. Open **Kasa Schedules** in the left sidebar (administrators only). The panel displays switches and individual outlets discovered by the loaded TP-Link Smart Home integration. It reads their schedules directly, with up to four simultaneous reads and per-device error handling.
+
+- Search by name, model or IP, and filter devices by schedule status.
+- See schedule names, local times, active weekdays, ON/OFF actions and enabled/disabled status.
+- Refresh individual devices or the full list; expand/collapse device cards.
+- Create or edit fixed-time weekly and dated rules; enable, disable or delete existing rules.
+- Inspect raw device rule data and capacity when the device reports it.
+- Enable the entire legacy scheduler only after an explicit confirmation if it is disabled.
+
+New UI-created schedules start disabled so they can be reviewed first. The panel never creates or changes rules automatically. If a device fails to answer, its card shows the error rather than displaying zero rules. Devices whose TP-Link integration has not loaded are not discoverable until that integration reconnects. The panel uses the existing kasa_schedule actions and verified device IDs; it does not poll on every Home Assistant state change.
 
 ## Actions
 
@@ -148,7 +161,7 @@ Remove the add-on-style companion via Settings → Devices & services; delete on
 ```bash
 python -m unittest discover -s tests -v
 ```
-The included tests simulate both protocols, CRUD, pagination, date validation, global toggle, verifying read-back and preservation of solar/brightness fields. Python syntax and all manifest/action/translation files were checked. Home Assistant Core and physical Kasa devices were not available in the development environment, so integration loading and hardware behavior are not validated. This is an initial beta, not a certified universal integration.
+The included Python tests simulate both protocols, CRUD, pagination, date validation, global toggle, verifying read-back and preservation of solar/brightness fields. Run `node tests/test_panel_logic.mjs` for frontend data formatting, discovery, outlet targeting, failure handling and mocked write coverage. An optional full browser smoke test is included as `node tests/test_panel.cjs` (requires Playwright and an installed Chromium browser; set CHROMIUM_PATH if needed). Python syntax and all manifest/action/translation files were checked. Home Assistant Core, a working local Chromium binary and physical Kasa devices were not available in the development environment; the full browser test, integration loading and hardware behavior remain unvalidated. This is a beta, not a certified universal integration.
 
 ## References
 - https://www.home-assistant.io/integrations/tplink/

@@ -1,9 +1,12 @@
 {
   "domain": "kasa_schedule",
   "name": "Kasa Native Schedules",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "config_flow": true,
   "dependencies": [
+    "frontend",
+    "http",
+    "panel_custom",
     "tplink"
   ],
   "iot_class": "local_polling",

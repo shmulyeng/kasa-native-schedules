@@ -13,6 +13,7 @@ from .backend import Backend, ScheduleError
 from .const import DAYS, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
+SCHEDULABLE_KINDS = {"plug", "wallswitch", "dimmer", "switch", "outlet", "fan"}
 TARGET = {vol.Required("device_id"): cv.string,
           vol.Optional("outlet"): vol.All(vol.Coerce(int), vol.Range(min=1))}
 CHANGES = {vol.Optional("name"): vol.All(cv.string, vol.Length(min=1, max=64)),
@@ -84,7 +85,7 @@ def make_backend(device):
     from kasa.smart import SmartDevice
 
     kind = device.device_type.name.lower()
-    if kind not in {"plug", "wallswitch", "dimmer", "switch", "outlet", "fan"}:
+    if kind not in SCHEDULABLE_KINDS:
         raise ScheduleError("Select a switch, dimmer, or individual power outlet")
     if isinstance(device, IotDevice):
         model = str(device.model).upper()
@@ -130,11 +131,23 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
                 for entry, parent in roots(hass):
                     for device in (parent, *parent.children):
                         record = registry.async_get_device(identifiers={("tplink", str(device.device_id))})
+                        kind = device.device_type.name.lower()
+                        outlet = next((i+1 for i,d in enumerate(parent.children)
+                                       if d.device_id == device.device_id), None)
+                        # Some multi-channel switches share one HA registry entry.
+                        if record is None and outlet is not None:
+                            record = registry.async_get_device(
+                                identifiers={("tplink", str(parent.device_id))}
+                            )
                         result["devices"].append({
                             "device_id": record.id if record else None,
                             "alias": device.alias, "model": device.model,
                             "host": device.host, "native_id": str(device.device_id),
-                            "outlet": next((i+1 for i,d in enumerate(parent.children) if d.device_id == device.device_id), None),
+                            "outlet": outlet,
+                            "parent_alias": parent.alias if outlet is not None else None,
+                            "kind": kind,
+                            "schedulable": kind in SCHEDULABLE_KINDS and not device.children,
+                            "available": bool(getattr(device, "is_available", True)),
                         })
                 return result
             parent, device = resolve(hass, data.pop("device_id"), data.pop("outlet", None))
@@ -168,10 +181,15 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    from .panel import async_register
+    await async_register(hass)
     hass.data[DOMAIN]["active"].add(entry.entry_id)
     return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    from .panel import async_remove
     hass.data[DOMAIN]["active"].discard(entry.entry_id)
+    if not hass.data[DOMAIN]["active"]:
+        async_remove(hass)
     return True
