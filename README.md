@@ -1,5 +1,7 @@
 # Kasa Native Schedules for Home Assistant
-Version 0.4.5 — Jewish calendar scheduling, responsive device tiles and collapsible floors
+Version 0.4.6 — Kasa Calendar branding
+
+![Kasa Native Schedules icon](custom_components/kasa_schedule/brand/icon.png)
 
 Manage schedules stored inside TP-Link Kasa switches and outlets. This is a companion integration to the built-in **TP-Link Smart Home** integration, not a replacement. It uses that integration's already authenticated python-kasa device connection (including newer encrypted connections when supported by the installed Home Assistant version). No additional cloud account or credentials are collected.
 

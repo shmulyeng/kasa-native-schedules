@@ -9,15 +9,16 @@ const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||"
 try{
  const page=await browser.newPage({viewport:{width:1366,height:900},deviceScaleFactor:1});
  const errors=[];page.on("pageerror",e=>errors.push(e.message));
- await page.route("http://kasa.test/",r=>r.fulfill({contentType:"text/html",body:"<!doctype html><html><body style='margin:0;font-family:Arial'><kasa-schedules-panel-v0-4-5></kasa-schedules-panel-v0-4-5></body></html>"}));
- await page.goto("http://kasa.test/");
+ await page.route("http://kasa.test/",r=>r.fulfill({contentType:"text/html",body:"<!doctype html><html><body style='margin:0;font-family:Arial'><kasa-schedules-panel-v0-4-6></kasa-schedules-panel-v0-4-6></body></html>"}));
+ await page.route("http://kasa.test/kasa_schedule_assets/0.4.6/icon.png",r=>r.fulfill({contentType:"image/png",path:path.join(__dirname,"../custom_components/kasa_schedule/brand/icon.png")}));
+    await page.goto("http://kasa.test/");
  await page.addScriptTag({type:"module",content:fs.readFileSync(path.join(__dirname,"../custom_components/kasa_schedule/frontend/panel.js"),"utf8")});
  await page.evaluate(async sample=>{
-  await customElements.whenDefined("kasa-schedules-panel-v0-4-5");
+  await customElements.whenDefined("kasa-schedules-panel-v0-4-6");
   const devices=[{device_id:"a",kind:"dimmer",alias:"Dining room lights",model:"HS220",schedulable:true,floor_name:"First Floor",area_name:"Dining Room",floor_id:"first",area_id:"dining"},
    {device_id:"b",kind:"wallswitch",alias:"Living room lights",model:"HS200",schedulable:true,floor_name:"First Floor",area_name:"Living Room",floor_id:"first",area_id:"living"}];
   window.calls=[];
-  document.querySelector("kasa-schedules-panel-v0-4-5").hass={user:{id:"sample"},callWS:async msg=>{
+  document.querySelector("kasa-schedules-panel-v0-4-6").hass={user:{id:"sample"},callWS:async msg=>{
    window.calls.push(msg);
    switch(msg.service){
     case "list_devices":return {response:{devices}};

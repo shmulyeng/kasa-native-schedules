@@ -8,9 +8,10 @@ from homeassistant.core import HomeAssistant
 from .const import DOMAIN
 
 PANEL_PATH = "kasa-schedules"
-PANEL_VERSION = "0.4.5"
+PANEL_VERSION = "0.4.6"
 PANEL_ELEMENT = f"kasa-schedules-panel-v{PANEL_VERSION.replace('.', '-')}"
 STATIC_PATH = f"/kasa_schedule_assets/{PANEL_VERSION}/panel.js"
+ICON_PATH = f"/kasa_schedule_assets/{PANEL_VERSION}/icon.png"
 
 
 async def async_register(hass: HomeAssistant) -> None:
@@ -20,7 +21,8 @@ async def async_register(hass: HomeAssistant) -> None:
     if not state.get("static_registered"):
         path = Path(__file__).parent / "frontend" / "panel.js"
         await hass.http.async_register_static_paths(
-            [StaticPathConfig(STATIC_PATH, str(path), cache_headers=False)]
+            [StaticPathConfig(STATIC_PATH, str(path), cache_headers=False),
+             StaticPathConfig(ICON_PATH, str(Path(__file__).parent / "brand" / "icon.png"), cache_headers=True)]
         )
         state["static_registered"] = True
     await panel_custom.async_register_panel(
