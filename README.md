@@ -1,5 +1,5 @@
 # Kasa Native Schedules for Home Assistant
-Version 0.4.6 — Kasa Calendar branding
+Version 0.4.7 — Unified schedules and integration options gear
 
 ![Kasa Native Schedules icon](custom_components/kasa_schedule/brand/icon.png)
 
@@ -230,10 +230,12 @@ The dashboard uses a single column on narrow screens and automatically fits mult
 
 ## Jewish calendar schedules
 
-Open **Calendar settings** to enable or disable Jewish scheduling. It defaults on when Jewish Calendar or YidCal is configured, and inherits the region and candle-lighting/havdalah offsets. When both are configured the built-in Jewish Calendar takes precedence. Without either integration it defaults off, but can be enabled using Home Assistant's location and the bundled hdate calendar library. Explicit settings override inherited defaults.
+Open **Settings → Devices & services → Kasa Native Schedules → gear icon**, or the panel’s **Calendar settings** shortcut, to enable or disable Jewish scheduling. Both save the same preferences. It defaults on when Jewish Calendar or YidCal is configured, and inherits the region and candle-lighting/havdalah offsets. When both are configured the built-in Jewish Calendar takes precedence. Without either integration it defaults off, but can be enabled using Home Assistant's location and the bundled hdate calendar library. Explicit settings override inherited defaults.
 
-In **Jewish calendar**, create templates for regular weekdays, Erev Shabbos/Yom Tov, Shabbos, Yom Tov, Motzei, Chol Hamoed or a specific holiday. Select days, a fixed time or an offset relative to sunset/sunrise/candle lighting/havdalah/chatzos, and ON/OFF (optionally fade on compatible dimmers). Regular weekday excludes Erev, Shabbos, Yom Tov and Chol Hamoed. Erev Yom Tov means the day preceding the first day of a Yom Tov block. Motzei means the end of the uninterrupted block of holy days.
+Use **+ Add schedule** on any device and choose a calendar-based schedule type to create templates for regular weekdays, Erev Shabbos/Yom Tov, Shabbos, Yom Tov, Motzei, Chol Hamoed or a specific holiday. Select days, a fixed time or an offset relative to sunset/sunrise/candle lighting/havdalah/chatzos, and ON/OFF (optionally fade on compatible dimmers). Regular weekday excludes Erev, Shabbos, Yom Tov and Chol Hamoed. Erev Yom Tov means the day preceding the first day of a Yom Tov block. Motzei means the end of the uninterrupted block of holy days.
 
 The preview shows the next 14 days; previews do not change devices. Save a template, then use **Program devices** to reconcile dated one-time rules, or let the hourly automatic sync do it. A rolling 7-day programming horizon extends across consecutive holy days. The integration skips device writes during Shabbos/Yom Tov. Already programmed native rules can run without Home Assistant or internet access, provided the device clock and scheduler remain correct. Device clocks must use the same local timezone as the calendar. Check the programming status and actual stored rules before relying on the schedules. Device firmware support for dated rules and available slots varies; capacity is checked before programming, and native writes are not atomic.
 
 Existing native rules are never silently replaced. Convert overlapping weekly rules into calendar templates to avoid them firing on excluded days. Only verified calendar-owned rules are removed during reconciliation. Uncertain writes block additional calendar programming until the admin inspects native rules; do not acknowledge a pending write without verifying the device. Disabling calendar options or deleting a template removes its managed rules at the next safe sync (use Program devices if automatic sync is off).
+
+The device cards now list ordinary native rules and calendar templates together. Programmed instances remain inspectable in Raw device rules rather than appearing as duplicate rows. The upcoming calendar preview is expandable above the cards. When calendar scheduling is disabled, templates and calendar-based choices are hidden; any previously programmed managed rules remain visible and locked until safe cleanup. Existing native rules are not silently converted into templates.

@@ -1,4 +1,34 @@
 {
   "title": "Kasa Native Schedules",
-  "config": {"abort": {"already_configured": "Kasa Native Schedules is already configured."}}
+  "config": {
+    "abort": {
+      "already_configured": "Kasa Native Schedules is already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Schedule settings",
+        "description": "Calendar defaults: {source}. Time zone: {timezone}. Disabling calendar options hides them and stops new calendar rules. Previously programmed rules are removed at the next safe sync. If automatic sync is off, run the cleanup from Kasa Schedules.",
+        "data": {
+          "enabled": "Enable Jewish calendar options",
+          "region": "Holiday observance",
+          "auto_sync": "Automatically program device schedules every hour",
+          "candle_offset": "Candle lighting: minutes before sunset",
+          "havdalah_offset": "Havdalah: minutes after sunset (0 = calculated nightfall)",
+          "capacity": "Default device rule capacity"
+        },
+        "data_description": {
+          "capacity": "Used only when a device does not report a capacity.",
+          "auto_sync": "Programming pauses during Shabbos and Yom Tov."
+        }
+      }
+    },
+    "abort": {
+      "not_loaded": "The integration is not loaded. Start or reload Kasa Native Schedules first."
+    },
+    "error": {
+      "save_failed": "Could not save preferences. Try again."
+    }
+  }
 }

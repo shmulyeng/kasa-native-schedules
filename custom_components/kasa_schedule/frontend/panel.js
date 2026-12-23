@@ -1,5 +1,5 @@
 /* Kasa Native Schedules — no external JS or CSS dependencies. */
-const PANEL_VERSION = "0.4.6";
+const PANEL_VERSION = "0.4.7";
 const PANEL_ELEMENT = "kasa-schedules-panel-v"+PANEL_VERSION.replaceAll(".","-");
 const DAYS = ["sun","mon","tue","wed","thu","fri","sat"];
 const LABELS = ["S","M","T","W","T","F","S"];
@@ -69,11 +69,14 @@ const styles = `
 .cal-row {padding:12px 0;border-top:1px solid var(--divider-color,#e5e7eb);display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap;}
 .cal-row > div {min-width:0;overflow-wrap:anywhere;}
 .cal-when {font-weight:650;}
-.cal-preview-list {max-height:560px;overflow:auto;}
+.cal-preview-list {max-height:430px;overflow:auto;}
+.calendar-fields .field+.field {margin-top:10px;}
 .cal-actions {display:flex;gap:6px;flex-wrap:wrap;}
 .cal-status {margin:12px 0;padding:12px;border:1px solid var(--divider-color,#dfe4ea);border-radius:9px;font-size:13px;overflow-wrap:anywhere;}
 .cal-short {font-size:12px;color:var(--secondary-text-color,#687281);margin:6px 0;}
 .cal-preview-draft {max-height:240px;overflow:auto;}
+#calendar-pane {margin-bottom:16px;}
+.cal-type-badge {color:var(--primary-color,#0288d1);font-weight:600;font-size:12px;}
 
 :host { display:block; background:var(--primary-background-color,#f4f5f7); color:var(--primary-text-color,#18202a); min-height:100%; font:inherit; }
 * {box-sizing:border-box;}
@@ -254,13 +257,13 @@ class KasaSchedulesPanel extends HTMLElement {
       const state=await this.rpc("calendar_get");
       if(gen!==this.generation||!state?.settings||this.calendarBusy)return;
       this.calendarState=state;
-      if(withPreview&&state.settings.enabled){
+      if(state.settings.enabled&&(withPreview||!this.calendarPreview)){
         const preview=await this.rpc("calendar_preview",{days:14});
         if(gen!==this.generation||this.calendarBusy)return;
         this.calendarPreview=preview;
       }else if(!state.settings.enabled)this.calendarPreview=null;
-      if(gen===this.generation){this.calendarError="";this.renderCalendar();if(!this.calendarOpen)this.renderList();}
-    }catch(e){if(gen===this.generation){this.calendarError=this.errorText(e);this.renderCalendar();}}
+      if(gen===this.generation){this.calendarError="";this.renderCalendar();this.renderList();}
+    }catch(e){if(gen===this.generation){this.calendarError=this.errorText(e);this.renderCalendar();this.renderList();}}
   }
   calendarTarget(t){return this.devices.find(d=>d.device_id===t.device_id&&(d.outlet??null)===(t.outlet??null));}
   calendarName(t){const d=this.calendarTarget(t);return d?this.deviceName(d):"Unavailable device";}
@@ -274,27 +277,29 @@ class KasaSchedulesPanel extends HTMLElement {
     const errors=(preview.errors||[]).map(e=>'<div class="cal-status danger">'+esc(e)+'</div>').join("");
     return errors+(preview.events||[]).slice(0,limit).map(e=>`<div class="cal-row"><div><div class="cal-when">${esc(prettyDate(e.date))} · ${esc(prettyClock(e.time))}</div><div class="muted">${esc(e.day_type)} · ${esc(this.calendarName(e))}</div><div class="cal-short">${esc(e.name)} · ${this.calendarState?.owned?.[e.device_id+":"+(e.outlet??"")]?.rules?.[e.key]?"Previously programmed":"Planned"}</div></div><span class="status ${e.turn_on?"good":""}">${e.turn_on?"ON":"OFF"}</span></div>`).join("")+(!(preview.events||[]).length?'<div class="empty">No matching upcoming events.</div>':"");
   }
+  calendarEnabled(){return !!this.calendarState?.settings?.enabled;}
+  templatesFor(d){return this.calendarEnabled()?(this.calendarState.templates||[]).filter(t=>t.device_id===d.device_id&&(t.outlet??null)===(d.outlet??null)):[];}
+  nativeRulesFor(d,s){return (s.rules||[]).filter(r=>!this.calendarEnabled()||!this.isManaged(d,r));}
   renderCalendar(){
-    const root=this.shadowRoot, pane=root?.querySelector("#calendar-pane"), regular=root?.querySelector("#regular-pane");
-    if(!pane||!regular)return;
-    const state=this.calendarState, settings=state?.settings;
-    const nav=root.querySelector('[data-action="calendar-tab"]');
-    nav.hidden=!settings?.enabled&&!state?.templates?.length&&!Object.keys(state?.owned||{}).length;
-    nav.setAttribute("aria-pressed",String(!!this.calendarOpen));
-    root.querySelector('[data-action="regular-tab"]').setAttribute("aria-pressed",String(!this.calendarOpen));
-    regular.hidden=!!this.calendarOpen;pane.hidden=!this.calendarOpen;root.querySelector("#device-top").hidden=!!this.calendarOpen;
-    if(!this.calendarOpen)return;
-    const templates=state?.templates||[], statuses=Object.entries(state?.status||{});
+    const pane=this.shadowRoot?.querySelector("#calendar-pane");if(!pane)return;
+    const state=this.calendarState, settings=state?.settings, enabled=this.calendarEnabled();
+    const pending=Object.values(state?.owned||{}).some(x=>Object.keys(x.rules||{}).length)||(state?.pending||[]).length;
+    pane.hidden=!enabled&&!pending;
+    if(pane.hidden){pane.innerHTML="";pane._markup="";return;}
+    const statuses=Object.entries(state?.status||{});
     const statusMarkup=statuses.map(([key,value])=>`<div class="cal-status"><strong>${esc(this.calendarName({device_id:key.split(":")[0],outlet:key.split(":")[1]?Number(key.split(":")[1]):null}))}</strong><div class="${value.error?"danger":"muted"}">${esc(value.error||(`${value.programmed||0} native actions verified`+(value.through?" · through "+value.through.slice(0,10):"")))}</div>${(value.warnings||[]).map(w=>'<div class="cal-short">'+esc(w)+'</div>').join("")}${state.pending?.includes(key)?`<button data-action="calendar-ack" data-target="${esc(key)}">Acknowledge inspected rules</button>`:""}</div>`).join("");
-    const scroll=pane.querySelector(".cal-preview-list")?.scrollTop||0;
-    const markup=`<div class="top"><div><h2>Jewish calendar schedules</h2><div class="muted">${esc(settings?.diaspora?"Diaspora":"Israel")} · ${esc(settings?.source||"Calendar")} · ${esc(settings?.time_zone||"")}</div></div><div class="cal-actions"><button data-action="calendar-preview" ${this.calendarBusy?"disabled":""}>Refresh preview</button><button data-action="calendar-sync" class="primary" ${this.calendarBusy?"disabled":""}>Program devices</button></div></div>
-      ${!settings?.enabled?'<div class="notice">Calendar options are disabled. Program devices to remove previously managed rules when it is safe to do so.</div>':""}
-      ${this.calendarError?'<div class="notice bad">'+esc(this.calendarError)+'</div>':""}
-      <div class="cal-layout"><section class="cal-card"><div class="cal-card-head"><h3>Schedule templates</h3><button data-action="calendar-new" class="primary" ${!settings?.enabled||this.calendarBusy?"disabled":""}>+ Add calendar schedule</button></div>
-      ${templates.map(t=>`<div class="cal-row"><div><strong>${esc(t.name)}</strong><div class="muted">${esc(this.calendarName(t))} · ${esc(this.calendarSummary(t))}</div><div class="cal-short">${esc(DAYS.map((d,i)=>t.days.includes(d)?LABELS[i]:"–").join(" "))} · ${t.turn_on?"ON":"OFF"} · ${t.enabled?"Enabled":"Disabled"}</div></div><div class="cal-actions"><button data-action="calendar-edit" ${!settings?.enabled||this.calendarBusy?"disabled":""} data-template="${esc(t.id)}">Edit</button><button class="danger" data-action="calendar-delete" ${this.calendarBusy?"disabled":""} data-template="${esc(t.id)}">Delete</button></div></div>`).join("")||'<div class="empty">No calendar schedules yet.</div>'}</section>
-      <section class="cal-card"><div class="cal-card-head"><h3>Upcoming schedules</h3><span class="muted">Next 14 days · preview</span></div><div class="cal-preview-list">${this.calendarRows(this.calendarPreview)}</div></section></div>
-      <section class="cal-card" style="margin-top:14px"><h3>Device programming status</h3><div class="cal-short">Rolling 7-day window; extended to cover consecutive holy days. Preview is not proof of programming.</div>${statusMarkup||'<div class="empty">No calendar rules programmed yet.</div>'}</section>`;
-    if(pane.innerHTML!==markup){pane.innerHTML=markup;const list=pane.querySelector('.cal-preview-list');if(list)list.scrollTop=scroll;}
+    const markup=enabled?`<div class="cal-card"><div class="cal-card-head"><div><h3>Upcoming calendar schedules</h3><span class="muted">Next 14 days · ${esc(settings.diaspora?"Diaspora":"Israel")}</span></div><div class="cal-actions"><button data-action="calendar-preview" ${this.calendarBusy?"disabled":""}>Refresh preview</button><button data-action="calendar-sync" class="primary" ${this.calendarBusy?"disabled":""}>Program devices</button></div></div>
+    ${this.calendarError?'<div class="notice bad">'+esc(this.calendarError)+'</div>':""}
+    <details class="upcoming" ${this.calendarOpen?"open":""}><summary>View upcoming schedules ${this.calendarPreview?.events?.length!=null?"("+this.calendarPreview.events.length+")":""}</summary><div class="cal-preview-list">${this.calendarRows(this.calendarPreview)}</div></details>
+    <details class="program-status"><summary>Device programming status</summary><div class="cal-short">Rolling 7-day window; extended across consecutive holy days. Preview is not proof of programming.</div>${statusMarkup||'<div class="empty">No calendar rules programmed yet.</div>'}</details></div>`
+    :`<div class="notice">Previously programmed managed rules may remain until the next safe cleanup. <button data-action="calendar-sync" ${this.calendarBusy?"disabled":""}>Clean up managed rules</button>${this.calendarError?'<div class="danger">'+esc(this.calendarError)+'</div>':""}${statusMarkup}</div>`;
+    if(pane._markup!==markup){
+      const upcoming=pane.querySelector(".upcoming")?.open, status=pane.querySelector(".program-status")?.open, scroll=pane.querySelector(".cal-preview-list")?.scrollTop||0;
+      pane.innerHTML=markup;pane._markup=markup;
+      const u=pane.querySelector(".upcoming"), st=pane.querySelector(".program-status"), l=pane.querySelector(".cal-preview-list");
+      if(u){u.open=upcoming??this.calendarOpen;u.ontoggle=()=>{this.calendarOpen=u.open;if(u.open&&!this.calendarPreview&&!this.calendarBusy)this.loadCalendar(true);};}
+      if(st)st.open=!!status;if(l)l.scrollTop=scroll;
+    }
   }
   openCalendarSettings(){
     const s=this.calendarState?.settings;
@@ -334,20 +339,20 @@ class KasaSchedulesPanel extends HTMLElement {
     dialog.showModal();
   }
   calendarDraft(form){
-    const f=new FormData(form),d=this.devices.find(d=>this.id(d)===f.get("device"));
+    const f=new FormData(form),native=form.id==="editor",d=native?this.editor?.device:this.devices.find(d=>this.id(d)===f.get("device"));
     if(!d)throw Error("Select a device");
-    const name=f.get("name").trim(),days=f.getAll("days"),reference=f.get("reference"),type=f.get("day_type");
+    const name=f.get("name").trim(),days=f.getAll("days"),reference=f.get("reference"),type=native?f.get("mode").slice(4):f.get("day_type");
     if(!name||!days.length)throw Error("Enter a name and select weekdays");
     const draft={...this.target(d),name,day_type:type,days,reference,offset:reference==="fixed"?0:Number(f.get("minutes"))*Number(f.get("direction")),turn_on:f.get("power")==="on",enabled:f.has("enabled")};
-    if(this.calendarEditing)draft.id=this.calendarEditing.id;
+    if(!native&&this.calendarEditing)draft.id=this.calendarEditing.id;
     if(reference==="fixed")draft.time=f.get("time");
     if(type==="holiday")draft.holiday=f.get("holiday").trim();
-    if(f.get("fade")!=="")draft.fade_seconds=Number(f.get("fade"));
+    if(f.get("fade")!=null&&f.get("fade")!=="")draft.fade_seconds=Number(f.get("fade"));
     return draft;
   }
   async calendarAction(action,data={}){
-    if(this.calendarBusy)return;
-    this.calendarBusy=true;this.calendarError="";this.renderCalendar();
+    if(this.calendarBusy)throw Error("Another calendar change is in progress");
+    this.calendarBusy=true;this.calendarError="";this.renderCalendar();this.renderList();
     try{
       const result=await this.rpc(action,data);
       if(result.settings)this.calendarState=result;
@@ -358,7 +363,7 @@ class KasaSchedulesPanel extends HTMLElement {
       }else this.calendarPreview=null;
       if(action==="calendar_sync")await this.refreshAll();
     }catch(e){this.calendarError=this.errorText(e);throw e;}
-    finally{this.calendarBusy=false;this.renderCalendar();}
+    finally{this.calendarBusy=false;this.renderCalendar();this.renderList();}
   }
   async rpc(service,data={}) {
     if(!this._hass) throw new Error("Home Assistant not connected");
@@ -428,22 +433,36 @@ class KasaSchedulesPanel extends HTMLElement {
     if(e.target.id==="filter"){this.filter=e.target.value;this.renderList();}
     if(e.target.name==="day_type"&&e.target.form?.id==="calendar-editor")e.target.form.querySelector(".cal-holiday").hidden=e.target.value!=="holiday";
     if(e.target.name==="reference"&&e.target.form?.id==="calendar-editor"){e.target.form.querySelector(".cal-fixed").hidden=e.target.value!=="fixed";e.target.form.querySelector(".cal-offset").hidden=e.target.value==="fixed";}
-    if(e.target.name==="mode"){const f=e.target.form;f.querySelector(".weekfield").hidden=e.target.value!=="weekly";f.querySelector(".datefield").hidden=e.target.value!=="once";}
+    if(e.target.name==="mode"){this.updateEditorMode(e.target.form);}
+    if(e.target.name==="reference"&&e.target.form?.id==="editor")this.updateEditorMode(e.target.form);
+  }
+  updateEditorMode(f){
+    const mode=f.elements.mode.value, cal=mode.startsWith("cal:"), ref=f.elements.reference?.value||"fixed";
+    f.querySelector(".weekfield").hidden=mode!=="weekly"&&!cal;
+    f.querySelector(".datefield").hidden=mode!=="once";
+    const fields=f.querySelector(".calendar-fields");if(fields)fields.hidden=!cal;
+    const time=f.querySelector(".native-time");if(time)time.hidden=cal&&ref!=="fixed";
+    if(f.elements.time)f.elements.time.required=!this.editor?.rule&&(!cal||ref==="fixed");
+    if(f.elements.name)f.elements.name.required=cal;
+    const nameLabel=f.querySelector('label[for="rule-name"]');if(nameLabel)nameLabel.textContent=cal?"Schedule name":"Name (optional)";
+    const enabledLabel=f.querySelector(".enabled-label");if(enabledLabel)enabledLabel.textContent=cal?"Enabled calendar schedule":"Enabled on device";
+    const offset=f.querySelector(".calendar-offset");if(offset)offset.hidden=ref==="fixed";
+    const holiday=f.querySelector(".calendar-holiday");if(holiday)holiday.hidden=mode!=="cal:holiday";
+    const preview=f.querySelector(".new-cal-preview");if(preview)preview.hidden=!cal;
+    const hint=f.querySelector(".editor-hint");if(hint)hint.textContent=cal?"Calendar-managed: dated actions are programmed by Home Assistant. Enable to include this schedule in programming.":"New rules default to disabled so you can verify the device first.";
   }
   deviceFrom(el){return this.devices.find(d=>this.id(d)===el.dataset.device);}
   async click(e){
     const b=e.target.closest("button[data-action]");if(!b||b.disabled)return;
     const action=b.dataset.action;
-    if(action==="refresh-all"){await this.refreshAll();return;}
+    if(action==="refresh-all"){await Promise.all([this.refreshAll(),this.loadCalendar(true)]);return;}
     if(action==="close"){this.shadowRoot.querySelector("dialog")?.close();return;}
     if(action==="toggle-floor"){this.toggleFloor(b.dataset.floor);return;}
-    if(action==="regular-tab"){this.calendarOpen=false;this.renderCalendar();return;}
-    if(action==="calendar-tab"){this.calendarOpen=true;this.renderCalendar();await this.loadCalendar(true);return;}
     if(action==="calendar-settings"){await this.loadCalendar();this.openCalendarSettings();return;}
-    if(action==="calendar-new"){this.openCalendarEditor();return;}
+    if(action==="calendar-toggle"){const t=this.calendarState?.templates.find(t=>t.id===b.dataset.template);if(t)await this.calendarAction("calendar_save",{template:{...t,enabled:!t.enabled}}).catch(()=>{});return;}
     if(action==="calendar-edit"){const t=this.calendarState?.templates.find(t=>t.id===b.dataset.template);if(t)this.openCalendarEditor(t);return;}
     if(action==="calendar-preview"){await this.loadCalendar(true);return;}
-    if(action==="calendar-sync"){if(confirm("Program the previewed calendar rules directly onto the devices? Existing manual rules will not be changed."))await this.calendarAction("calendar_sync").catch(()=>{});return;}
+    if(action==="calendar-sync"){if(confirm(this.calendarEnabled()?"Program the previewed calendar rules directly onto the devices? Existing manual rules will not be changed.":"Remove previously managed rules when safe? Manual rules will not be changed."))await this.calendarAction("calendar_sync").catch(()=>{});return;}
     if(action==="calendar-delete"){if(confirm("Delete this template? Previously programmed rules are removed at the next safe sync."))await this.calendarAction("calendar_delete",{id:b.dataset.template}).catch(()=>{});return;}
     if(action==="calendar-ack"){if(confirm("Confirm you inspected the raw native rules and removed any duplicate caused by the uncertain write. Reconciliation will be allowed again."))await this.calendarAction("calendar_acknowledge",{target:b.dataset.target}).catch(()=>{});return;}
     if(action==="calendar-draft-preview"){
@@ -508,18 +527,20 @@ class KasaSchedulesPanel extends HTMLElement {
     const fadeOptions=[...new Set([...presets,...(r.fade===undefined?[]:[r.fade])])].sort((a,b)=>a-b);
     const mode=rule?(r.repeat?"weekly":r.date?"once":"keep"):"weekly";
     dialog.innerHTML=`<h3>${rule?"Edit schedule":"New schedule"}</h3><div class="muted">${esc(this.deviceName(d))}</div>
-      <form id="editor"><div class="field" ${(this.data.get(this.id(d))?.protocol==="smart"&&!r.name)?"hidden":""}><label for="rule-name">Name (optional)</label><input id="rule-name" name="name" maxlength="64" value="${esc(r.name)}" placeholder="e.g. Shabbos lights"></div>
-      <div class="field"><label for="rule-time">Time ${rule?"(leave blank to preserve device-defined timing)":""}</label><input type="time" id="rule-time" name="time" value="${esc(r.time)}" ${rule?"":"required"}></div>
+      <form id="editor"><div class="field" ${(this.data.get(this.id(d))?.protocol==="smart"&&!r.name&&(rule||!this.calendarEnabled()))?"hidden":""}><label for="rule-name">Name (optional)</label><input id="rule-name" name="name" maxlength="64" value="${esc(r.name)}" placeholder="e.g. Shabbos lights"></div>
+      <div class="field"><label for="mode">Schedule type</label><select id="mode" name="mode">${rule?'<option value="keep" '+(mode==="keep"?"selected":"")+'>Keep existing</option>':""}<option value="weekly" ${mode==="weekly"?"selected":""}>Weekly</option><option value="once" ${mode==="once"?"selected":""}>One-time date</option>${!rule&&this.calendarEnabled()?'<optgroup label="Jewish calendar">'+Object.entries(CAL_TYPES).map(([k,v])=>'<option value="cal:'+esc(k)+'">'+esc(v)+'</option>').join("")+'</optgroup>':""}</select></div>
+      ${!rule&&this.calendarEnabled()?`<div class="calendar-fields" hidden><div class="field"><label for="new-ref">Time reference</label><select name="reference" id="new-ref">${Object.entries(CAL_REFS).map(([k,v])=>'<option value="'+esc(k)+'">'+esc(v)+'</option>').join("")}</select></div><div class="field calendar-offset" hidden><label for="new-offset">Offset (minutes)</label><div style="display:flex;gap:8px"><input id="new-offset" name="minutes" type="number" min="0" max="720" value="60" style="flex:1"><select name="direction"><option value="-1">Before</option><option value="1">After</option></select></div></div><div class="field calendar-holiday" hidden><label for="new-holiday">Holiday identifier</label><input id="new-holiday" name="holiday" placeholder="e.g. rosh_hashana_i"></div></div>`:""}
+      <div class="field native-time"><label for="rule-time">Time ${rule?"(leave blank to preserve device-defined timing)":""}</label><input type="time" id="rule-time" name="time" value="${esc(r.time)}" ${rule?"":"required"}></div>
       <div class="field"><label for="power">Action</label><select name="power" id="power">${r.on===undefined?'<option value="keep">Keep existing</option>':""}<option value="on" ${r.on===true?"selected":""}>Turn ON</option><option value="off" ${r.on===false?"selected":""}>Turn OFF</option></select></div>
       ${canFade?`<div class="field"><label for="fade">Fade rate</label><select id="fade" name="fade">
         <option value="" ${r.fade===undefined?"selected":""}>${rule?"Keep existing / device default":"Device default"}</option>
         ${fadeOptions.map(v=>`<option value="${esc(v)}" ${r.fade===v?"selected":""}>${esc(fadeLabel(v))}</option>`).join("")}</select>
         <div class="muted">Time the device takes to fade in or out after the schedule starts.</div></div>`:""}
-      <div class="field"><label for="mode">Repeat</label><select id="mode" name="mode">${rule?'<option value="keep" '+(mode==="keep"?"selected":"")+'>Keep existing</option>':""}<option value="weekly" ${mode==="weekly"?"selected":""}>Weekly</option><option value="once" ${mode==="once"?"selected":""}>One-time date</option></select></div>
       <fieldset class="field fieldset weekfield" ${mode!=="weekly"?"hidden":""}><legend>Days of week</legend><div class="week">${DAYS.map((day,i)=>`<label title="${FULL_DAYS[i]}"><input name="days" type="checkbox" value="${day}" aria-label="${FULL_DAYS[i]}" ${r.days.includes(day)?"checked":""}><span>${LABELS[i]}</span></label>`).join("")}</div></fieldset>
       <div class="field datefield" ${mode!=="once"?"hidden":""}><label for="date">Date</label><input type="date" id="date" name="date" value="${esc(r.date)}"></div>
-      <label class="check"><input type="checkbox" name="enabled" ${r.enabled?"checked":""}>Enabled on device</label>
-      <div class="muted">New rules default to disabled so you can verify the device first.</div>
+      <label class="check"><input type="checkbox" name="enabled" ${r.enabled?"checked":""}><span class="enabled-label">Enabled on device</span></label>
+      <div class="muted editor-hint">New rules default to disabled so you can verify the device first.</div>
+      <div class="new-cal-preview" hidden><button type="button" data-action="calendar-draft-preview">Preview next 14 days</button><div class="cal-preview-draft"></div></div>
       <div id="form-error" role="alert" class="danger"></div>
       <div class="actions"><button type="button" data-action="close">Cancel</button><button type="submit" class="primary">${rule?"Save changes":"Create schedule"}</button></div></form>`;
     dialog.showModal();
@@ -546,12 +567,17 @@ class KasaSchedulesPanel extends HTMLElement {
     if(e.target.id!=="editor")return;e.preventDefault();
     const {device,rule,r}=this.editor;
     const current=this.devices.find(d=>this.id(d)===this.id(device)&&d.device_id===device.device_id);
-    if(!current || this.busy.has(this.id(device)) || (rule && !this.data.get(this.id(device))?.rules?.some(x=>String(x.id)===r.id))){
+    if(!current || this.busy.has(this.id(device)) || (rule&&this.isManaged(device,rule)) || (rule && !this.data.get(this.id(device))?.rules?.some(x=>String(x.id)===r.id))){
       e.target.querySelector("#form-error").textContent="This device or schedule changed during refresh. Close and reopen the editor.";return;
     }
     const fd=new FormData(e.target), fields={};
     const name=fd.get("name").trim(), time=fd.get("time"), on=fd.get("power"), mode=fd.get("mode"), days=fd.getAll("days"), date=fd.get("date"), active=fd.has("enabled");
     const fail=msg=>{e.target.querySelector("#form-error").textContent=msg;};
+    if(mode.startsWith("cal:")){
+      if(rule||!this.calendarEnabled())return fail("Calendar options are not enabled or this is an existing native rule.");
+      try{await this.calendarAction("calendar_save",{template:this.calendarDraft(e.target)});this.shadowRoot.querySelector("dialog").close();}
+      catch(err){fail(this.errorText(err));}return;
+    }
     if(!rule || name!==r.name){if(name)fields.name=name;else if(rule&&r.name)return fail("Name cannot be cleared; enter a name or retain the existing name.");}
     if(time && (!rule||time!==r.time))fields.time=time;
     if(on!=="keep" && (!rule||(on==="on")!==r.on))fields.turn_on=on==="on";
@@ -570,10 +596,10 @@ class KasaSchedulesPanel extends HTMLElement {
     // Build the shell once: search, focus and open editors survive reads.
     if(!this.shadowRoot.querySelector("#devices")){
       this.shadowRoot.innerHTML=`<style>${styles}</style><header class="header"><ha-menu-button></ha-menu-button><img class="brand-icon" src="/kasa_schedule_assets/${PANEL_VERSION}/icon.png" alt=""><h1>Kasa Schedules <span class="panel-version">v${PANEL_VERSION}</span></h1><button class="primary" data-action="refresh-all">Refresh all</button></header>
-        <main><div class="top" id="device-top"><div><h2>Device schedules</h2><div class="muted">Rules are stored and executed directly on your Kasa devices.</div></div><div id="refresh-status" class="refresh-status" role="status"></div></div>
-        <div class="calendar-nav"><button data-action="regular-tab" aria-pressed="true">Device schedules</button><button data-action="calendar-tab" aria-pressed="false" hidden>Jewish calendar</button><button data-action="calendar-settings">Calendar settings</button></div><section id="regular-pane"><div id="stats"></div><div id="notices"></div>
+        <main><div class="top" id="device-top"><div><h2>Device schedules</h2><div class="muted">Rules are stored and executed directly on your Kasa devices.</div></div><div class="cal-actions"><div id="refresh-status" class="refresh-status" role="status"></div><button data-action="calendar-settings">Calendar settings</button></div></div>
+        <section id="regular-pane"><div id="stats"></div><div id="notices"></div>
         <div class="toolbar"><input type="search" id="search" aria-label="Search devices, rooms or floors" placeholder="Search devices, rooms or floors" value="${esc(this.search)}"><select id="filter" aria-label="Filter devices"><option value="all">All devices</option><option value="scheduled">With schedules</option><option value="empty">No schedules</option><option value="error">Needs attention</option></select></div>
-        <section id="devices" aria-label="Device schedule list"></section></section><section id="calendar-pane" hidden></section><dialog></dialog></main>`;
+        <section id="calendar-pane" hidden></section><section id="devices" aria-label="Device schedule list"></section></section><dialog></dialog></main>`;
       const menu=this.shadowRoot.querySelector("ha-menu-button");menu.hass=this._hass;menu.narrow=this._narrow;
       this.shadowRoot.querySelector("#filter").value=this.filter;
     }
@@ -589,11 +615,11 @@ class KasaSchedulesPanel extends HTMLElement {
   renderList(){
     const root=this.shadowRoot, stats=root.querySelector("#stats"), notices=root.querySelector("#notices"), container=root.querySelector("#devices");if(!container)return;
     const states=this.devices.map(d=>this.data.get(this.id(d))||{});
-    const allRules=states.flatMap(s=>s.rules||[]);const errors=this.devices.filter(d=>this.data.get(this.id(d))?.error||this.writeErrors.has(this.id(d))).length;
-    stats.innerHTML=`<div class="stats">${[["Devices",this.devices.length],["Stored rules",allRules.length],["Enabled rules",allRules.filter(r=>enabled(r.enable)).length],["Needs attention",errors+(this.discoveryErrors?.length||0)+states.filter(s=>s.scheduler_enabled===0||s.scheduler_enabled===false).length]].map(([l,v])=>`<div class="stat"><span class="muted">${l}</span><strong>${v}</strong></div>`).join("")}</div>`;
+    const allRules=this.devices.flatMap(d=>this.nativeRulesFor(d,this.data.get(this.id(d))||{}));const templates=this.devices.flatMap(d=>this.templatesFor(d));const errors=this.devices.filter(d=>this.data.get(this.id(d))?.error||this.writeErrors.has(this.id(d))).length;
+    stats.innerHTML=`<div class="stats">${[["Devices",this.devices.length],["Schedules",allRules.length+templates.length],["Enabled",allRules.filter(r=>enabled(r.enable)).length+templates.filter(t=>t.enabled).length],["Needs attention",errors+(this.discoveryErrors?.length||0)+states.filter(s=>s.scheduler_enabled===0||s.scheduler_enabled===false).length]].map(([l,v])=>`<div class="stat"><span class="muted">${l}</span><strong>${v}</strong></div>`).join("")}</div>`;
     notices.innerHTML=(this.error?`<div class="notice bad" role="alert">${esc(this.error)}</div>`:"")+(this.discoveryErrors?.length?`<div class="notice" role="status"><strong>${this.discoveryErrors.length} device discovery issue(s).</strong> Other devices remain available. <details><summary>Details</summary>${this.discoveryErrors.map(e=>`<div>${esc(e.device)}: ${esc(e.error)}</div>`).join("")}</details></div>`:"")+(this.message?`<div class="notice" role="status">${esc(this.message)}</div>`:"");
     const needle=this.search.trim().toLowerCase();
-    const items=this.devices.filter(d=>{const s=this.data.get(this.id(d))||{};return (!needle||(this.deviceName(d)+" "+d.model+" "+d.host+" "+(d.floor_name||"")+" "+(d.area_name||"")).toLowerCase().includes(needle)) && (this.filter==="all"||(this.filter==="scheduled"&&s.rules?.length>0)||(this.filter==="empty"&&s.rules?.length===0)||(this.filter==="error"&&(this.writeErrors.has(this.id(d))||s.error||s.scheduler_enabled===0||s.scheduler_enabled===false)));});
+    const items=this.devices.filter(d=>{const s=this.data.get(this.id(d))||{},count=this.nativeRulesFor(d,s).length+this.templatesFor(d).length;return (!needle||(this.deviceName(d)+" "+d.model+" "+d.host+" "+(d.floor_name||"")+" "+(d.area_name||"")).toLowerCase().includes(needle)) && (this.filter==="all"||(this.filter==="scheduled"&&count>0)||(this.filter==="empty"&&Array.isArray(s.rules)&&count===0)||(this.filter==="error"&&(this.writeErrors.has(this.id(d))||s.error||s.scheduler_enabled===0||s.scheduler_enabled===false)));});
     const existing=new Map([...container.children].filter(el=>el.dataset.card!==undefined).map(el=>[el.dataset.card,el]));
     for(const el of [...container.children])if(el.dataset.card===undefined)el.remove();
     let cursor=container.firstElementChild;
@@ -631,26 +657,36 @@ class KasaSchedulesPanel extends HTMLElement {
   deviceCard(d){
     const id=this.id(d), s=this.data.get(id)||{}, locked=this.busy.has(id), collapsed=this.collapsed.has(id);
     const writeError=this.writeErrors.get(id), failed=!!s.error, hasRules=Array.isArray(s.rules), schedulerOff=s.scheduler_enabled===0||s.scheduler_enabled===false;
-    const status=locked?"Saving…":writeError?"Write failed":failed?(hasRules?"Cached · offline":"Unavailable"):s.loading?(hasRules?(s.cached?"Cached · refreshing":"Refreshing…"):"Reading…"):s.cached?"Cached":hasRules?s.rules.length+" rule"+(s.rules.length===1?"":"s"):"Not loaded";
+    const templates=this.templatesFor(d), native=this.nativeRulesFor(d,s), count=native.length+templates.length;
+    const status=locked?"Saving…":writeError?"Write failed":failed?(hasRules?"Cached · offline":"Unavailable"):s.loading?(hasRules?(s.cached?"Cached · refreshing":"Refreshing…"):"Reading…"):s.cached?"Cached":hasRules?count+" schedule"+(count===1?"":"s"):"Not loaded";
     const btn=(action,label,opts="")=>`<button data-action="${action}" data-device="${esc(id)}" ${opts}>${label}</button>`;
     let content="";
     if(failed)content+=`<div class="empty" role="alert">${esc(s.error)}${hasRules?" — showing last known schedules.":""}</div>`;
     if(hasRules){
       if(schedulerOff)content+=`<div class="scheduler-warning">Device scheduler is disabled. Individual rules may not run. ${btn("scheduler","Enable scheduler",locked?"disabled":"")}</div>`;
-      if(!s.rules.length)content+='<div class="empty">No schedules stored on this device.</div>';
-      else content+=s.rules.map(r=>this.ruleRow(d,r,locked)).join("");
+      if(!count)content+='<div class="empty">No schedules configured for this device.</div>';
+      else content+=native.map(r=>this.ruleRow(d,r,locked)).join("");
+      content+=templates.map(t=>this.templateRow(d,t)).join("");
       content+=`<details><summary>Raw device rules${s.max_rules?" · Capacity "+esc(s.max_rules):""}</summary><pre>${esc(JSON.stringify(s.rules,null,2))}</pre></details>`;
     }else if(s.loading)content+='<div class="empty">Reading native schedules…</div>';
     else if(!failed)content+='<div class="empty">Refresh to read this device.</div>';
+    if(!hasRules)content+=templates.map(t=>this.templateRow(d,t)).join("");
     if(writeError)content=`<div class="notice bad" role="alert">Schedule change failed: ${esc(writeError)}</div>`+content;
     const last=s.readAt?`<div class="last-read">${s.cached||failed?"Last known":"Last read"} · ${esc(new Date(s.readAt).toLocaleString([], {month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}))}</div>`:"";
     return `<article class="device" data-card="${esc(id)}"><div class="device-head"><div class="device-title"><div class="device-icon"><ha-icon icon="${d.kind==="wallswitch"||d.kind==="dimmer"?"mdi:light-switch":"mdi:power-socket-us"}"></ha-icon></div><div><div class="tile-room">${esc(d.area_name||"Unassigned")}</div><h3>${esc(this.deviceName(d))}</h3><div class="muted">${esc(d.model)}${d.host?" · "+esc(d.host):""}${d.outlet!=null?" · Outlet "+esc(d.outlet):""}</div>${last}</div></div><div class="device-controls"><span class="status ${failed||writeError?"bad":schedulerOff||s.cached?"warn":hasRules?"good":""}">${esc(status)}</span>${btn("refresh","Refresh",locked||s.loading?"disabled":"")}${btn("create","+ Add schedule",locked||!hasRules?'disabled':'class="primary"')}${btn("collapse",collapsed?"Show":"Hide",'aria-expanded="'+!collapsed+'"')}</div></div>${collapsed?"":'<div class="content">'+content+'</div>'}</article>`;
+  }
+  templateRow(d,t){
+    const when=t.reference==="fixed"?prettyClock(t.time):(CAL_REFS[t.reference]||t.reference)+(t.offset?" "+(t.offset>0?"+":"")+t.offset+" min":"");
+    const next=this.calendarPreview?.events?.find(e=>e.template_id===t.id);
+    const disabled=this.calendarBusy?"disabled":"";
+    const btn=(action,label,extra="")=>`<button data-action="${action}" data-template="${esc(t.id)}" ${extra} ${disabled}>${label}</button>`;
+    return `<div class="rule calendar-rule ${t.enabled?"":"disabled-rule"}"><div class="rule-identity"><div class="rule-time-box"><div class="rule-time">${esc(when)}</div><div class="rule-sub"><span class="status ${t.turn_on?"good":""}">${t.turn_on?"ON":"OFF"}</span>${t.fade_seconds!=null?'<span class="muted">Fade: '+esc(fadeLabel(t.fade_seconds))+'</span>':""}</div></div><div class="rule-main"><div class="rule-name">${esc(t.name)}</div><div class="cal-type-badge">${esc(CAL_TYPES[t.day_type]||t.day_type)}</div></div></div><div class="rule-week"><div class="days" role="group" aria-label="Scheduled weekdays">${DAYS.map((day,i)=>`<span class="day ${t.days.includes(day)?"active":""}" title="${FULL_DAYS[i]}">${LABELS[i]}</span>`).join("")}</div><div class="cal-short">${next?"Next: "+esc(prettyDate(next.date))+" · "+esc(prettyClock(next.time)):"Calendar-managed · "+(t.enabled?"awaiting next matching date":"disabled")}</div></div><div class="rule-actions"><span class="status ${t.enabled?"good":""}">${t.enabled?"Enabled":"Disabled"}</span><div class="row-controls">${btn("calendar-toggle",t.enabled?"Disable":"Enable")}${btn("calendar-edit","Edit")}${btn("calendar-delete","Delete",'class="danger"')}</div></div></div>`;
   }
   ruleRow(d,r,locked){
     const v=ruleView(r), id=this.id(d), managed=this.isManaged(d,r);
     const buttons=(action,label,extra="")=>`<button data-action="${action}" data-device="${esc(id)}" data-rule="${esc(v.id)}" ${extra} ${locked||!v.id?"disabled":""}>${label}</button>`;
     const weekdays=v.repeat?`<div class="days" role="group" aria-label="Scheduled weekdays">${DAYS.map((day,i)=>`<span class="day ${v.days.includes(day)?"active":""}" title="${FULL_DAYS[i]}: ${v.days.includes(day)?"scheduled":"not scheduled"}" aria-label="${FULL_DAYS[i]}, ${v.days.includes(day)?"scheduled":"not scheduled"}">${LABELS[i]}</span>`).join("")}</div>`:`<div class="muted">${esc(v.date||"One time / device-defined")}</div>`;
-    return `<div class="rule ${v.enabled?"":"disabled-rule"}"><div class="rule-identity"><div class="rule-time-box"><div class="rule-time">${esc(v.when)}</div><div class="rule-sub"><span class="status ${v.on===true?"good":""}">${v.on===undefined?"Custom":v.on?"ON":"OFF"}</span>${v.fade!==undefined?`<span class="muted">Fade: ${esc(fadeLabel(v.fade))}</span>`:""}</div></div><div class="rule-main"><div class="rule-name">${esc(v.name||"Scheduled action")}</div><span class="muted">${v.repeat?"Weekly":esc(v.date||"One time")}</span></div></div><div class="rule-actions"><span class="status ${v.enabled?"good":""}">${v.enabled?"Enabled":"Disabled"}</span><div class="row-controls">${managed?'<span class="muted">Calendar-managed</span>':buttons(v.enabled?"disable":"enable",v.enabled?"Disable":"Enable")+buttons("edit","Edit")+buttons("delete","Delete",'class="danger"')}</div></div><div class="rule-week">${weekdays}</div></div>`;
+    return `<div class="rule ${v.enabled?"":"disabled-rule"}"><div class="rule-identity"><div class="rule-time-box"><div class="rule-time">${esc(v.when)}</div><div class="rule-sub"><span class="status ${v.on===true?"good":""}">${v.on===undefined?"Custom":v.on?"ON":"OFF"}</span>${v.fade!==undefined?`<span class="muted">Fade: ${esc(fadeLabel(v.fade))}</span>`:""}</div></div><div class="rule-main"><div class="rule-name">${esc(v.name||"Scheduled action")}</div><span class="muted">${v.repeat?"Weekly":esc(v.date||"One time")}</span></div></div><div class="rule-actions"><span class="status ${v.enabled?"good":""}">${v.enabled?"Enabled":"Disabled"}</span><div class="row-controls">${managed?'<span class="muted">Managed rule · cleanup pending</span>':buttons(v.enabled?"disable":"enable",v.enabled?"Disable":"Enable")+buttons("edit","Edit")+buttons("delete","Delete",'class="danger"')}</div></div><div class="rule-week">${weekdays}</div></div>`;
 
   }
 }
