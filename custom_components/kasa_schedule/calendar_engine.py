@@ -1,6 +1,7 @@
 """Persist calendar templates and reconcile only verified, owned native rules."""
 import asyncio
 from copy import deepcopy
+from contextlib import AsyncExitStack
 from datetime import datetime, timezone, timedelta
 from uuid import uuid4
 
@@ -41,6 +42,8 @@ class CalendarEngine:
 
     async def execute(self, action, data):
         async with self.lock:
+            if action in ("copy_schedules","delete_all_schedules"):
+                return await self.bulk(action,data)
             if action == "calendar_get": return self.snapshot()
             if action == "calendar_settings":
                 self.data["settings"].update(data)
@@ -81,6 +84,108 @@ class CalendarEngine:
                 raise ScheduleError("Unknown calendar action")
             await self.save()
             return self.snapshot()
+
+    async def bulk(self, action, data):
+        """Perform explicitly selected bulk mutations with fresh reads and ordered locks."""
+        device_id,outlet = data["device_id"],data.get("outlet")
+        key = target_key(device_id,outlet)
+        parent,device = self.resolve(self.hass,device_id,outlet)
+        templates = [t for t in self.data["templates"] if target_key(t["device_id"],t.get("outlet"))==key]
+        owned = self.data["owned"].get(key,{}).get("rules",{})
+        owned_ids = {str(r["id"]) for r in owned.values()}
+        keys = {str(parent.device_id)}
+        if key in self.data["pending"]:
+            raise ScheduleError("A previous calendar write is uncertain. Inspect native rules and acknowledge it before bulk changes.")
+        if action == "copy_schedules":
+            destination = data["destination"]
+            dest_key = target_key(destination["device_id"],destination.get("outlet"))
+            dest_parent,dest_device = self.resolve(self.hass,destination["device_id"],destination.get("outlet"))
+            if key==dest_key or str(device.device_id)==str(dest_device.device_id):
+                raise ScheduleError("Choose a different destination device or outlet")
+            if dest_key in self.data["pending"]:
+                raise ScheduleError("Destination has an uncertain calendar write; inspect it first")
+            keys.add(str(dest_parent.device_id))
+        async with AsyncExitStack() as stack:
+            for parent_id in sorted(keys):
+                await stack.enter_async_context(self.locks[parent_id])
+            async with asyncio.timeout(180):
+                backend = self.make_backend(device)
+                source = await backend.list()
+                rules = source["rules"]
+                ids = {str(r["id"]) for r in rules if r.get("id") is not None}
+                if len(ids)!=len(rules):
+                    raise ScheduleError("Source returned missing or duplicate rule IDs")
+                if action == "delete_all_schedules":
+                    if owned or templates:
+                        calendar = await self.hass.async_add_executor_job(Calendar,self.settings())
+                        if await self.hass.async_add_executor_job(calendar.protected,datetime.now(timezone.utc)):
+                            raise ScheduleError("Calendar-managed schedules cannot be removed during Shabbos or Yom Tov")
+                    else:
+                        calendar = None
+                    # Remove templates first so automatic sync cannot recreate deleted schedules.
+                    self.data["templates"] = [t for t in self.data["templates"] if t not in templates]
+                    await self.save()
+                    deleted = 0
+                    try:
+                        for rule in rules:
+                            if calendar and await self.hass.async_add_executor_job(calendar.protected,datetime.now(timezone.utc)):
+                                raise ScheduleError("Deletion paused at the start of Shabbos or Yom Tov")
+                            rid = str(rule["id"])
+                            await backend.execute("delete",{"rule_id":rid})
+                            deleted += 1
+                            for event,record in list(owned.items()):
+                                if str(record["id"])==rid: owned.pop(event)
+                            await self.save()
+                        if (await backend.list())["rules"]:
+                            raise ScheduleError("Some schedules remain on the device; refresh before retrying")
+                    except Exception as exc:
+                        self.data["status"][key]={"error":f"Delete all partially completed: {exc}"}
+                        await self.save()
+                        return {"deleted":deleted,"templates_deleted":len(templates),"error":f"{exc}. Refresh before retrying."}
+                    self.data["owned"].pop(key,None)
+                    self.data["status"].pop(key,None)
+                    await self.save()
+                    return {"deleted":deleted,"templates_deleted":len(templates)}
+                # Managed instances are never copied; their calendar template is.
+                native = [r for r in rules if str(r["id"]) not in owned_ids]
+                if "rule_id" in data:
+                    native = [r for r in native if str(r["id"])==data["rule_id"]]
+                    templates = []
+                    if not native: raise ScheduleError("Native schedule no longer exists or is calendar-managed")
+                elif "template_id" in data:
+                    templates = [t for t in templates if t["id"]==data["template_id"]]
+                    native = []
+                    if not templates: raise ScheduleError("Calendar schedule no longer exists")
+                dest = self.make_backend(dest_device)
+                current = await dest.list()
+                prepared = []
+                for rule in native:
+                    try:
+                        prepared.append(dest.copy_rule(rule,backend.smart,current["rules"]))
+                    except ScheduleError as exc:
+                        raise ScheduleError(f"{rule.get('name') or rule['id']}: {exc}. Nothing copied.") from exc
+                if current.get("max_rules") and len(current["rules"])+len(prepared)>current["max_rules"]:
+                    raise ScheduleError("Destination has insufficient schedule slots. Nothing copied.")
+                copied_templates = []
+                for t in templates:
+                    if t.get("fade_seconds") not in (None,0) and not dest.fade_supported(current["rules"]):
+                        raise ScheduleError(f"{t['name']}: destination does not support fade. Nothing copied.")
+                    new = {**deepcopy(t),"device_id":destination["device_id"],"id":uuid4().hex}
+                    new.pop("outlet",None)
+                    if destination.get("outlet") is not None: new["outlet"]=destination["outlet"]
+                    if not dest.fade_supported(current["rules"]) and new.get("fade_seconds")==0:
+                        new.pop("fade_seconds")
+                    copied_templates.append(new)
+                copied = 0
+                try:
+                    for rule in prepared:
+                        await dest.add_prepared(rule)
+                        copied += 1
+                except Exception as exc:
+                    return {"copied":copied,"templates_copied":0,"error":f"{exc}. Refresh before retrying; a write may already have succeeded."}
+                self.data["templates"].extend(copied_templates)
+                await self.save()
+                return {"copied":copied,"templates_copied":len(copied_templates)}
 
     async def auto_sync(self, _now=None):
         if not self.settings()["auto_sync"] or self.lock.locked():

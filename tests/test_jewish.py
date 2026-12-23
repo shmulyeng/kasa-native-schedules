@@ -4,7 +4,8 @@ from pathlib import Path
 from types import ModuleType, SimpleNamespace
 import sys
 import unittest
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
+from collections import defaultdict
 import asyncio
 import importlib.util
 
@@ -221,5 +222,73 @@ class TestEngine(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(RuntimeError,"timeout"):
             await self.engine.reconcile("a:",self.group,[self.event],self.settings,self.calendar,self.now)
         self.assertIn("a:",self.engine.data["pending"])
+
+class TestBulk(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.fakes = {"a":FakeDevice(False),"b":FakeDevice(True)}
+        self.backends = {k:Backend(v.rpc,smart=v.smart) for k,v in self.fakes.items()}
+        self.hass=SimpleNamespace(async_add_executor_job=self.executor)
+        self.store=SimpleNamespace(async_save=AsyncMock())
+        def resolve(h,d,o):
+            return SimpleNamespace(device_id=d),SimpleNamespace(device_id=d)
+        self.engine=CalendarEngine(self.hass,self.store,resolve,lambda d:self.backends[d.device_id],defaultdict(asyncio.Lock))
+        self.engine.settings=lambda: {}
+        self.native=(await self.backends["a"].execute("create",{"time":"18:30","turn_on":True,"days":["fri"],"enabled":False}))["id"]
+        self.solar=(await self.backends["a"].execute("create",{"time":"18:30","turn_on":False,"days":["sat"]}))["id"]
+        self.fakes["a"].rules[-1].update(stime_opt=2,soffset=-30)
+        self.managed=(await self.backends["a"].execute("create",{"time":"22:30","turn_on":False,"date":"2027-04-23"}))["id"]
+        self.engine.data["owned"]={"a:":{"rules":{"event":{"id":self.managed}}}}
+        self.engine.data["templates"]=[normalize_template(template("cal","holy",["fri","sat"]))]
+        self.original=(await self.backends["b"].execute("create",{"time":"12:00","turn_on":False}))["id"]
+    async def executor(self,fn,*args):return fn(*args)
+    async def test_copy_all_preserves_native_and_templates_without_instances(self):
+        result=await self.engine.execute("copy_schedules",{"device_id":"a","destination":{"device_id":"b"}})
+        self.assertEqual(result,{"copied":2,"templates_copied":1})
+        self.assertEqual(len(self.fakes["a"].rules),3)
+        self.assertEqual(len(self.fakes["b"].rules),3)
+        self.assertEqual(self.fakes["b"].rules[0]["id"],self.original)
+        self.assertFalse(self.fakes["b"].rules[1]["enable"])
+        self.assertEqual(self.fakes["b"].rules[1]["week_day"],32)
+        self.assertEqual(self.fakes["b"].rules[2]["s_type"],"sunset")
+        self.assertEqual(self.fakes["b"].rules[2]["time_offset"],-30)
+        new=self.engine.data["templates"][-1]
+        self.assertEqual(new["device_id"],"b")
+        self.assertNotEqual(new["id"],"cal")
+        self.assertEqual(new["day_types"],["shabbos","yom_tov"])
+    async def test_copy_single_and_template(self):
+        result=await self.engine.execute("copy_schedules",{"device_id":"a","destination":{"device_id":"b"},"rule_id":self.native})
+        self.assertEqual(result,{"copied":1,"templates_copied":0})
+        result=await self.engine.execute("copy_schedules",{"device_id":"a","destination":{"device_id":"b"},"template_id":"cal"})
+        self.assertEqual(result,{"copied":0,"templates_copied":1})
+        with self.assertRaises(ScheduleError):
+            await self.engine.execute("copy_schedules",{"device_id":"a","destination":{"device_id":"b"},"rule_id":self.managed})
+        with self.assertRaises(ScheduleError):
+            await self.engine.execute("copy_schedules",{"device_id":"a","destination":{"device_id":"a"}})
+    async def test_copy_preflight_incompatible_fade(self):
+        self.fakes["a"].rules[1]["s_dimmer"]={"transition_period":600000}
+        with self.assertRaisesRegex(ScheduleError,"Nothing copied"):
+            await self.engine.execute("copy_schedules",{"device_id":"a","destination":{"device_id":"b"}})
+        self.assertEqual(len(self.fakes["b"].rules),1)
+        self.assertEqual(len(self.engine.data["templates"]),1)
+    async def test_delete_all_includes_templates_and_managed_rules(self):
+        with patch("kasa_schedule.calendar_engine.Calendar",return_value=FakeCalendar()):
+            result=await self.engine.execute("delete_all_schedules",{"device_id":"a"})
+        self.assertEqual(result,{"deleted":3,"templates_deleted":1})
+        self.assertFalse(self.fakes["a"].rules)
+        self.assertFalse(self.engine.data["templates"])
+        self.assertFalse(self.engine.data["owned"])
+        self.assertEqual(len(self.fakes["b"].rules),1)
+    async def test_delete_all_partial_failure_removes_templates_prevent_regeneration(self):
+        original=self.fakes["a"].rpc
+        async def fail(method,data):
+            if method=="delete_rule" and data["id"]==self.solar:raise RuntimeError("offline")
+            return await original(method,data)
+        self.backends["a"].rpc=fail
+        with patch("kasa_schedule.calendar_engine.Calendar",return_value=FakeCalendar()):
+            result=await self.engine.execute("delete_all_schedules",{"device_id":"a"})
+        self.assertEqual(result["deleted"],1)
+        self.assertIn("offline",result["error"])
+        self.assertFalse(self.engine.data["templates"])
+        self.assertEqual(len(self.fakes["a"].rules),2)
 
 if __name__=="__main__":unittest.main()

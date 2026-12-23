@@ -392,3 +392,44 @@ calendar_acknowledge:
       required: true
       selector:
         text:
+copy_schedules:
+  name: Copy schedules
+  description: Append all schedules or one selected rule or calendar template to another device or outlet.
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          integration: tplink
+    outlet:
+      selector:
+        number:
+          min: 1
+          max: 32
+          mode: box
+    destination:
+      required: true
+      description: Destination object containing device_id and optional outlet.
+      selector:
+        object:
+    rule_id:
+      selector:
+        text:
+    template_id:
+      selector:
+        text:
+delete_all_schedules:
+  name: Delete all schedules
+  description: Permanently remove every native schedule and calendar template on the selected device or outlet.
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          integration: tplink
+    outlet:
+      selector:
+        number:
+          min: 1
+          max: 32
+          mode: box

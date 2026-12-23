@@ -1,5 +1,5 @@
 # Kasa Native Schedules for Home Assistant
-Version 0.4.8 — Multi-select Jewish day types and time-aware boundaries
+Version 0.4.9 — Copy schedules and delete all schedules
 
 ![Kasa Native Schedules icon](custom_components/kasa_schedule/brand/icon.png)
 
@@ -243,3 +243,9 @@ The preview shows the next 14 days; previews do not change devices. Save a templ
 Existing native rules are never silently replaced. Convert overlapping weekly rules into calendar templates to avoid them firing on excluded days. Only verified calendar-owned rules are removed during reconciliation. Uncertain writes block additional calendar programming until the admin inspects native rules; do not acknowledge a pending write without verifying the device. Disabling calendar options or deleting a template removes its managed rules at the next safe sync (use Program devices if automatic sync is off).
 
 The device cards now list ordinary native rules and calendar templates together. Programmed instances remain inspectable in Raw device rules rather than appearing as duplicate rows. The upcoming calendar preview is expandable above the cards. When calendar scheduling is disabled, templates and calendar-based choices are hidden; any previously programmed managed rules remain visible and locked until safe cleanup. Existing native rules are not silently converted into templates.
+
+## Copying and removing schedules
+
+- **Copy to** on an individual native rule or Jewish calendar template copies only that schedule. **Copy to** on a device copies all its native rules and stored calendar templates (including disabled ones). Generated calendar-native instances are excluded. Choose another switch, plug or outlet in the searchable destination list. Copies are independent, retain enabled states, and append without replacing destination schedules. Existing duplicates are not removed. Calendar templates program at the next safe sync.
+- Fixed times, one-time dates, weekdays, solar offsets, ON/OFF and supported fade durations are preserved. The native name may not be stored on SMART firmware. Unsupported custom actions, non-instant fades on incompatible destinations, or known insufficient capacity reject the entire copy before writing. Native firmware differences can still cause a partial operation; refresh and inspect the destination before retrying.
+- **Delete all** on a device requires confirmation, removes all native rules and stored templates for only that device/outlet, and leaves the global scheduler unchanged. Calendar-managed deletion is blocked during Shabbos and Yom Tov. Partial failures are reported and templates are removed first to prevent regeneration.

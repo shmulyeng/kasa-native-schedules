@@ -9,24 +9,25 @@ const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||"
 try{
  const page=await browser.newPage({viewport:{width:1366,height:900},deviceScaleFactor:1});
  const errors=[];page.on("pageerror",e=>errors.push(e.message));
- await page.route("http://kasa.test/",r=>r.fulfill({contentType:"text/html",body:"<!doctype html><html><body style='margin:0;font-family:Arial'><kasa-schedules-panel-v0-4-8></kasa-schedules-panel-v0-4-8></body></html>"}));
- await page.route("http://kasa.test/kasa_schedule_assets/0.4.8/icon.png",r=>r.fulfill({contentType:"image/png",path:path.join(__dirname,"../custom_components/kasa_schedule/brand/icon.png")}));
+ await page.route("http://kasa.test/",r=>r.fulfill({contentType:"text/html",body:"<!doctype html><html><body style='margin:0;font-family:Arial'><kasa-schedules-panel-v0-4-9></kasa-schedules-panel-v0-4-9></body></html>"}));
+ await page.route("http://kasa.test/kasa_schedule_assets/0.4.9/icon.png",r=>r.fulfill({contentType:"image/png",path:path.join(__dirname,"../custom_components/kasa_schedule/brand/icon.png")}));
     await page.goto("http://kasa.test/");
  await page.addScriptTag({type:"module",content:fs.readFileSync(path.join(__dirname,"../custom_components/kasa_schedule/frontend/panel.js"),"utf8")});
  await page.evaluate(async sample=>{
-  await customElements.whenDefined("kasa-schedules-panel-v0-4-8");
+  await customElements.whenDefined("kasa-schedules-panel-v0-4-9");
   const devices=[{device_id:"a",kind:"dimmer",alias:"Dining room lights",model:"HS220",schedulable:true,floor_name:"First Floor",area_name:"Dining Room",floor_id:"first",area_id:"dining"},
    {device_id:"b",kind:"wallswitch",alias:"Living room lights",model:"HS200",schedulable:true,floor_name:"First Floor",area_name:"Living Room",floor_id:"first",area_id:"living"}];
   window.calls=[];
   const native={id:"weekly",name:"Weeknight lights off",enable:1,repeat:1,wday:[1,1,1,1,1,1,1],smin:1380,stime_opt:0,sact:0};
   const managed={id:"generated",name:"Calendar t1",enable:1,repeat:0,year:2027,month:4,day:14,smin:1170,stime_opt:0,sact:1};
   sample.state.owned={"a:":{rules:{"example":{id:"generated"}}}};
-  document.querySelector("kasa-schedules-panel-v0-4-8").hass={user:{id:"sample"},callWS:async msg=>{
+  document.querySelector("kasa-schedules-panel-v0-4-9").hass={user:{id:"sample"},callWS:async msg=>{
    window.calls.push(msg);
    switch(msg.service){
     case "list_devices":return {response:{devices}};
     case "list":return {response:{rules:msg.service_data.device_id==="a"?[native,managed]:[],scheduler_enabled:1,protocol:"iot",supports_fade:msg.service_data.device_id==="a",fade_format:"s_dimmer"}};
     case "calendar_get":return {response:sample.state};
+    case "copy_schedules":{const t=sample.state.templates.find(x=>x.id===msg.service_data.template_id);sample.state.templates.push({...t,id:"copied-template",...msg.service_data.destination});return {response:{copied:0,templates_copied:1}};}
     case "calendar_preview":return {response:sample.preview};
     case "calendar_settings":Object.assign(sample.state.settings,msg.service_data);return {response:sample.state};
     case "calendar_save":{const t=msg.service_data.template;t.id=t.id||"new";sample.state.templates=sample.state.templates.filter(x=>x.id!==t.id).concat(t);return {response:sample.state};}
@@ -69,6 +70,13 @@ try{
  await page.getByRole("button",{name:"Preview next 14 days"}).click();
  await page.locator(".cal-preview-draft .cal-row").first().waitFor();
  await page.getByRole("button",{name:"Cancel",exact:true}).click();
+ await dining.locator(".calendar-rule").filter({hasText:"Erev Shabbos and Yom Tov lights"}).getByRole("button",{name:"Copy to",exact:true}).click();
+ await page.locator("dialog .copy-target").filter({hasText:"Living room lights"}).locator("input").check();
+ await capture(page,"Kasa_Copy_Destination.png",false);
+ await page.getByRole("button",{name:"Copy schedules",exact:true}).click();
+ await page.locator("article.device").filter({hasText:"Living room lights"}).getByText("Erev Shabbos and Yom Tov lights",{exact:true}).waitFor();
+ const copyCall=(await page.evaluate(()=>window.calls)).find(c=>c.service==="copy_schedules");
+ assert.equal(copyCall.service_data.template_id,"t2");
  await page.getByRole("button",{name:"Calendar settings",exact:true}).click();
  await page.getByLabel("Enable Jewish calendar options").uncheck();
  await page.getByRole("button",{name:"Save settings"}).click();

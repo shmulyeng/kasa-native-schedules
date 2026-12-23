@@ -1,5 +1,5 @@
 /* Kasa Native Schedules — no external JS or CSS dependencies. */
-const PANEL_VERSION = "0.4.8";
+const PANEL_VERSION = "0.4.9";
 const PANEL_ELEMENT = "kasa-schedules-panel-v"+PANEL_VERSION.replaceAll(".","-");
 const DAYS = ["sun","mon","tue","wed","thu","fri","sat"];
 const LABELS = ["S","M","T","W","T","F","S"];
@@ -181,6 +181,11 @@ button:disabled {opacity:.45;cursor:not-allowed;}
 .empty {padding:19px 0;color:var(--secondary-text-color,#687281);font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere;}
 .scheduler-warning {padding:12px 0;color:var(--warning-color,#a66b00);font-size:13px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;}
 dialog {border:1px solid var(--divider-color,#ddd);border-radius:16px;background:var(--card-background-color,#fff);color:var(--primary-text-color,#18202a);width:min(495px,calc(100vw - 28px));padding:22px;box-shadow:0 15px 50px #0003;}
+dialog .copy-target-list {display:grid;gap:6px;max-height:300px;overflow:auto;padding:2px;}
+.copy-target {display:flex;align-items:center;gap:10px;padding:10px;border:1px solid var(--divider-color,#dadde2);border-radius:8px;cursor:pointer;min-width:0;}
+.copy-target:has(input:checked){border-color:var(--primary-color,#0288d1);background:color-mix(in srgb,var(--primary-color,#0288d1) 10%,transparent);}
+.copy-target input{flex:none;accent-color:var(--primary-color,#0288d1);width:18px;height:18px;}
+.copy-target span{min-width:0;overflow-wrap:anywhere;}
 dialog::backdrop {background:#0007;}
 dialog h3 {margin:0 0 5px;font-size:20px;}
 form {display:grid;gap:14px;margin-top:18px;}
@@ -444,7 +449,9 @@ class KasaSchedulesPanel extends HTMLElement {
     if(isCurrent())this.render();
   }
   deviceName(d){return d.parent_alias && d.parent_alias!==d.alias ? d.parent_alias+" · "+(d.alias||"Outlet "+d.outlet) : d.alias||d.model||"Unnamed device";}
-  input(e){if(e.target.id==="search"){this.search=e.target.value;this.renderList();}}
+  input(e){if(e.target.id==="search"){this.search=e.target.value;this.renderList();}
+    if(e.target.id==="copy-search"){const q=e.target.value.trim().toLowerCase();for(const row of e.target.form.querySelectorAll(".copy-target"))row.hidden=!row.dataset.search.includes(q);}
+  }
   change(e){
     if(e.target.id==="filter"){this.filter=e.target.value;this.renderList();}
     if(e.target.name==="day_types"&&e.target.form){const f=e.target.form,field=f.querySelector(".cal-holiday, .calendar-holiday");if(field)field.hidden=!new FormData(f).getAll("day_types").includes("holiday");}
@@ -477,6 +484,7 @@ class KasaSchedulesPanel extends HTMLElement {
     if(action==="toggle-floor"){this.toggleFloor(b.dataset.floor);return;}
     if(action==="calendar-settings"){await this.loadCalendar();this.openCalendarSettings();return;}
     if(action==="calendar-toggle"){const t=this.calendarState?.templates.find(t=>t.id===b.dataset.template);if(t)await this.calendarAction("calendar_save",{template:{...t,enabled:!t.enabled}}).catch(()=>{});return;}
+    if(action==="calendar-copy"){const t=this.calendarState?.templates.find(t=>t.id===b.dataset.template),d=t&&this.calendarTarget(t);if(d)this.openCopy(d,{template_id:t.id},t.name);return;}
     if(action==="calendar-edit"){const t=this.calendarState?.templates.find(t=>t.id===b.dataset.template);if(t)this.openCalendarEditor(t);return;}
     if(action==="calendar-preview"){await this.loadCalendar(true);return;}
     if(action==="calendar-sync"){if(confirm(this.calendarEnabled()?"Program the previewed calendar rules directly onto the devices? Existing manual rules will not be changed.":"Remove previously managed rules when safe? Manual rules will not be changed."))await this.calendarAction("calendar_sync").catch(()=>{});return;}
@@ -493,6 +501,10 @@ class KasaSchedulesPanel extends HTMLElement {
     if(action==="collapse"){this.collapsed.has(id)?this.collapsed.delete(id):this.collapsed.add(id);this.renderList();return;}
     if(action==="refresh"){await this.readDevice(d);return;}
     const rule=state.rules?.find(r=>String(r.id)===b.dataset.rule);
+    if(action==="copy-all"){this.openCopy(d,{},"All schedules");return;}
+    if(action==="copy-rule"&&rule&&!this.isManaged(d,rule)){this.openCopy(d,{rule_id:String(rule.id)},ruleView(rule).name||ruleView(rule).when);return;}
+    if(action==="delete-all"){this.openDeleteAll(d);return;}
+    if(action==="confirm-delete-all"){this.shadowRoot.querySelector("dialog")?.close();await this.bulkChange(d,"delete_all_schedules",{});return;}
     if(action==="create"||(action==="edit"&&rule)){this.openEditor(d,rule);return;}
     if(action==="delete"){
       if(!rule)return;
@@ -531,6 +543,47 @@ class KasaSchedulesPanel extends HTMLElement {
     }catch(e){
       if(gen===this.generation){this.writeErrors.set(id,this.errorText(e));await this.readDevice(d,gen,true);}
     }finally{if(gen===this.generation){this.busy.delete(id);this.render();}}
+  }
+  openCopy(d,selection,label){
+    const dialog=this.shadowRoot.querySelector("dialog");
+    this.copySource={device:d,selection};
+    const destinations=this.devices.filter(x=>x.device_id&&this.id(x)!==this.id(d)&&x.schedulable!==false);
+    const groups=groupDevices(destinations,x=>this.deviceName(x));
+    const options=groups.flatMap(f=>f.rooms.flatMap(r=>r.devices.map(x=>{
+      const sub=[f.name,r.name,x.model,x.outlet!=null?"Outlet "+x.outlet:""].filter(Boolean).join(" · ");
+      return `<label class="copy-target" data-search="${esc((this.deviceName(x)+" "+sub).toLowerCase())}"><input type="radio" name="destination" value="${esc(this.id(x))}" required><span><strong>${esc(this.deviceName(x))}</strong><div class="muted">${esc(sub)}</div></span></label>`;
+    }))).join("");
+    dialog.innerHTML=`<h3>Copy to device</h3><div class="muted">${esc(label)} · From ${esc(this.deviceName(d))}</div><form id="copy-editor"><div class="field"><label for="copy-search">Find a destination device</label><input id="copy-search" type="search" placeholder="Search device, floor or room"></div><div class="copy-target-list" role="group" aria-label="Destination devices">${options||'<div class="muted">No other devices available.</div>'}</div><div class="muted">Adds independent copies without replacing existing schedules. Enabled states are preserved. Calendar templates are programmed at the next safe sync.</div><div id="form-error" class="danger" role="alert"></div><div class="actions"><button type="button" data-action="close">Cancel</button><button type="submit" class="primary" ${destinations.length?"":"disabled"}>Copy schedules</button></div></form>`;
+    dialog.showModal();
+  }
+  openDeleteAll(d){
+    const dialog=this.shadowRoot.querySelector("dialog");
+    dialog.innerHTML=`<h3>Delete all schedules?</h3><p>Permanently remove every native schedule and Jewish calendar template for <strong>${esc(this.deviceName(d))}</strong>, including disabled schedules and hidden calendar templates. Other devices will not be changed.</p><div class="actions"><button data-action="close">Cancel</button><button class="danger" data-action="confirm-delete-all" data-device="${esc(this.id(d))}">Delete all schedules</button></div>`;
+    dialog.showModal();
+  }
+  async bulkChange(source,action,fields,destination=null){
+    const devices=destination?[source,destination]:[source],ids=devices.map(d=>this.id(d)),gen=this.generation;
+    if(this.calendarBusy||ids.some(id=>this.busy.has(id)))return;
+    this.calendarBusy=true;this.message="";
+    for(const id of ids){this.nextRead(id);this.busy.add(id);this.writeErrors.delete(id);this.data.set(id,{...this.data.get(id),loading:false});}
+    this.render();
+    const resultId=this.id(destination||source);
+    try{
+      const result=await this.rpc(action,{...this.target(source),...fields});
+      if(gen!==this.generation)return;
+      const copying=action==="copy_schedules",count=(copying?result.copied+result.templates_copied:result.deleted+result.templates_deleted);
+      this.message=(copying?"Copied ":"Deleted ")+count+" schedule"+(count===1?"":"s")+(copying?" to ":" from ")+this.deviceName(destination||source)+".";
+      if(result.error)this.writeErrors.set(resultId,"Partial operation: "+result.error);
+    }catch(e){if(gen===this.generation)this.writeErrors.set(resultId,this.errorText(e));}
+    finally{
+      if(gen===this.generation){
+        await Promise.all(devices.map(d=>this.readDevice(d,gen,true)));
+        this.calendarBusy=false;
+        await this.loadCalendar(true);
+        for(const id of ids)this.busy.delete(id);
+        this.render();
+      }
+    }
   }
   openEditor(d,rule){
     const r=rule?ruleView(rule):{name:"",time:"18:00",on:true,enabled:false,days:[...DAYS],repeat:true,date:"",id:""};
@@ -573,6 +626,16 @@ class KasaSchedulesPanel extends HTMLElement {
     dialog.showModal();
   }
   async submit(e){
+    if(e.target.id==="copy-editor"){
+      e.preventDefault();
+      const source=this.copySource?.device,selection=this.copySource?.selection;
+      const destination=this.devices.find(d=>this.id(d)===new FormData(e.target).get("destination"));
+      if(!source||!destination||this.calendarBusy||this.busy.has(this.id(source))||this.busy.has(this.id(destination))){
+        e.target.querySelector("#form-error").textContent="Choose an available destination and wait for any active changes.";return;
+      }
+      this.shadowRoot.querySelector("dialog").close();
+      await this.bulkChange(source,"copy_schedules",{...selection,destination:this.target(destination)},destination);return;
+    }
     if(["calendar-editor","calendar-settings-form"].includes(e.target.id)){
       e.preventDefault();const form=e.target,error=form.querySelector("#form-error");error.textContent="";
       try{
@@ -690,20 +753,20 @@ class KasaSchedulesPanel extends HTMLElement {
     if(!hasRules)content+=templates.map(t=>this.templateRow(d,t)).join("");
     if(writeError)content=`<div class="notice bad" role="alert">Schedule change failed: ${esc(writeError)}</div>`+content;
     const last=s.readAt?`<div class="last-read">${s.cached||failed?"Last known":"Last read"} · ${esc(new Date(s.readAt).toLocaleString([], {month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}))}</div>`:"";
-    return `<article class="device" data-card="${esc(id)}"><div class="device-head"><div class="device-title"><div class="device-icon"><ha-icon icon="${d.kind==="wallswitch"||d.kind==="dimmer"?"mdi:light-switch":"mdi:power-socket-us"}"></ha-icon></div><div><div class="tile-room">${esc(d.area_name||"Unassigned")}</div><h3>${esc(this.deviceName(d))}</h3><div class="muted">${esc(d.model)}${d.host?" · "+esc(d.host):""}${d.outlet!=null?" · Outlet "+esc(d.outlet):""}</div>${last}</div></div><div class="device-controls"><span class="status ${failed||writeError?"bad":schedulerOff||s.cached?"warn":hasRules?"good":""}">${esc(status)}</span>${btn("refresh","Refresh",locked||s.loading?"disabled":"")}${btn("create","+ Add schedule",locked||!hasRules?'disabled':'class="primary"')}${btn("collapse",collapsed?"Show":"Hide",'aria-expanded="'+!collapsed+'"')}</div></div>${collapsed?"":'<div class="content">'+content+'</div>'}</article>`;
+    return `<article class="device" data-card="${esc(id)}"><div class="device-head"><div class="device-title"><div class="device-icon"><ha-icon icon="${d.kind==="wallswitch"||d.kind==="dimmer"?"mdi:light-switch":"mdi:power-socket-us"}"></ha-icon></div><div><div class="tile-room">${esc(d.area_name||"Unassigned")}</div><h3>${esc(this.deviceName(d))}</h3><div class="muted">${esc(d.model)}${d.host?" · "+esc(d.host):""}${d.outlet!=null?" · Outlet "+esc(d.outlet):""}</div>${last}</div></div><div class="device-controls"><span class="status ${failed||writeError?"bad":schedulerOff||s.cached?"warn":hasRules?"good":""}">${esc(status)}</span>${btn("refresh","Refresh",locked||s.loading?"disabled":"")}${btn("create","+ Add schedule",locked||!hasRules?'disabled':'class="primary"')}${btn("copy-all","Copy to",locked||this.calendarBusy||(!hasRules&&!templates.length)?"disabled":'title="Copy all schedules to another device"')}${btn("delete-all","Delete all",locked||this.calendarBusy||(!hasRules&&!templates.length)?"disabled":'class="danger" title="Delete all schedules"')}${btn("collapse",collapsed?"Show":"Hide",'aria-expanded="'+!collapsed+'"')}</div></div>${collapsed?"":'<div class="content">'+content+'</div>'}</article>`;
   }
   templateRow(d,t){
     const when=t.reference==="fixed"?prettyClock(t.time):(CAL_REFS[t.reference]||t.reference)+(t.offset?" "+(t.offset>0?"+":"")+t.offset+" min":"");
     const next=this.calendarPreview?.events?.find(e=>e.template_id===t.id);
-    const disabled=this.calendarBusy?"disabled":"";
+    const disabled=this.calendarBusy||this.busy.has(this.id(d))?"disabled":"";
     const btn=(action,label,extra="")=>`<button data-action="${action}" data-template="${esc(t.id)}" ${extra} ${disabled}>${label}</button>`;
-    return `<div class="rule calendar-rule ${t.enabled?"":"disabled-rule"}"><div class="rule-identity"><div class="rule-time-box"><div class="rule-time">${esc(when)}</div><div class="rule-sub"><span class="status ${t.turn_on?"good":""}">${t.turn_on?"ON":"OFF"}</span>${t.fade_seconds!=null?'<span class="muted">Fade: '+esc(fadeLabel(t.fade_seconds))+'</span>':""}</div></div><div class="rule-main"><div class="rule-name">${esc(t.name)}</div><div class="cal-type-badge">${esc(calendarTypeLabel(t))}</div></div></div><div class="rule-week"><div class="days" role="group" aria-label="Scheduled weekdays">${DAYS.map((day,i)=>`<span class="day ${t.days.includes(day)?"active":""}" title="${FULL_DAYS[i]}">${LABELS[i]}</span>`).join("")}</div><div class="cal-short">${next?"Next: "+esc(prettyDate(next.date))+" · "+esc(prettyClock(next.time)):"Calendar-managed · "+(t.enabled?"awaiting next matching date":"disabled")}</div></div><div class="rule-actions"><span class="status ${t.enabled?"good":""}">${t.enabled?"Enabled":"Disabled"}</span><div class="row-controls">${btn("calendar-toggle",t.enabled?"Disable":"Enable")}${btn("calendar-edit","Edit")}${btn("calendar-delete","Delete",'class="danger"')}</div></div></div>`;
+    return `<div class="rule calendar-rule ${t.enabled?"":"disabled-rule"}"><div class="rule-identity"><div class="rule-time-box"><div class="rule-time">${esc(when)}</div><div class="rule-sub"><span class="status ${t.turn_on?"good":""}">${t.turn_on?"ON":"OFF"}</span>${t.fade_seconds!=null?'<span class="muted">Fade: '+esc(fadeLabel(t.fade_seconds))+'</span>':""}</div></div><div class="rule-main"><div class="rule-name">${esc(t.name)}</div><div class="cal-type-badge">${esc(calendarTypeLabel(t))}</div></div></div><div class="rule-week"><div class="days" role="group" aria-label="Scheduled weekdays">${DAYS.map((day,i)=>`<span class="day ${t.days.includes(day)?"active":""}" title="${FULL_DAYS[i]}">${LABELS[i]}</span>`).join("")}</div><div class="cal-short">${next?"Next: "+esc(prettyDate(next.date))+" · "+esc(prettyClock(next.time)):"Calendar-managed · "+(t.enabled?"awaiting next matching date":"disabled")}</div></div><div class="rule-actions"><span class="status ${t.enabled?"good":""}">${t.enabled?"Enabled":"Disabled"}</span><div class="row-controls">${btn("calendar-toggle",t.enabled?"Disable":"Enable")}${btn("calendar-edit","Edit")}${btn("calendar-copy","Copy to")}${btn("calendar-delete","Delete",'class="danger"')}</div></div></div>`;
   }
   ruleRow(d,r,locked){
     const v=ruleView(r), id=this.id(d), managed=this.isManaged(d,r);
     const buttons=(action,label,extra="")=>`<button data-action="${action}" data-device="${esc(id)}" data-rule="${esc(v.id)}" ${extra} ${locked||!v.id?"disabled":""}>${label}</button>`;
     const weekdays=v.repeat?`<div class="days" role="group" aria-label="Scheduled weekdays">${DAYS.map((day,i)=>`<span class="day ${v.days.includes(day)?"active":""}" title="${FULL_DAYS[i]}: ${v.days.includes(day)?"scheduled":"not scheduled"}" aria-label="${FULL_DAYS[i]}, ${v.days.includes(day)?"scheduled":"not scheduled"}">${LABELS[i]}</span>`).join("")}</div>`:`<div class="muted">${esc(v.date||"One time / device-defined")}</div>`;
-    return `<div class="rule ${v.enabled?"":"disabled-rule"}"><div class="rule-identity"><div class="rule-time-box"><div class="rule-time">${esc(v.when)}</div><div class="rule-sub"><span class="status ${v.on===true?"good":""}">${v.on===undefined?"Custom":v.on?"ON":"OFF"}</span>${v.fade!==undefined?`<span class="muted">Fade: ${esc(fadeLabel(v.fade))}</span>`:""}</div></div><div class="rule-main"><div class="rule-name">${esc(v.name||"Scheduled action")}</div><span class="muted">${v.repeat?"Weekly":esc(v.date||"One time")}</span></div></div><div class="rule-actions"><span class="status ${v.enabled?"good":""}">${v.enabled?"Enabled":"Disabled"}</span><div class="row-controls">${managed?'<span class="muted">Managed rule · cleanup pending</span>':buttons(v.enabled?"disable":"enable",v.enabled?"Disable":"Enable")+buttons("edit","Edit")+buttons("delete","Delete",'class="danger"')}</div></div><div class="rule-week">${weekdays}</div></div>`;
+    return `<div class="rule ${v.enabled?"":"disabled-rule"}"><div class="rule-identity"><div class="rule-time-box"><div class="rule-time">${esc(v.when)}</div><div class="rule-sub"><span class="status ${v.on===true?"good":""}">${v.on===undefined?"Custom":v.on?"ON":"OFF"}</span>${v.fade!==undefined?`<span class="muted">Fade: ${esc(fadeLabel(v.fade))}</span>`:""}</div></div><div class="rule-main"><div class="rule-name">${esc(v.name||"Scheduled action")}</div><span class="muted">${v.repeat?"Weekly":esc(v.date||"One time")}</span></div></div><div class="rule-actions"><span class="status ${v.enabled?"good":""}">${v.enabled?"Enabled":"Disabled"}</span><div class="row-controls">${managed?'<span class="muted">Managed rule · cleanup pending</span>':buttons(v.enabled?"disable":"enable",v.enabled?"Disable":"Enable")+buttons("edit","Edit")+buttons("copy-rule","Copy to",this.calendarBusy?"disabled":"")+buttons("delete","Delete",'class="danger"')}</div></div><div class="rule-week">${weekdays}</div></div>`;
 
   }
 }

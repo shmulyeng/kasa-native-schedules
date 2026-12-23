@@ -211,6 +211,100 @@ class Backend:
             state["transition_period"] = ms
         return rule
 
+    def copy_rule(self, source, source_smart, destination_rules):
+        """Translate portable native schedule semantics, rejecting unsupported features."""
+        mode = source.get("s_type") if source_smart else {0:"normal",1:"sunrise",2:"sunset"}.get(source.get("stime_opt"))
+        if mode not in ("normal","sunrise","sunset"):
+            raise ScheduleError("Unsupported schedule time type")
+        if not source_smart and (source.get("eact", -1) != -1 or source.get("force", 0)):
+            raise ScheduleError("Schedule has a custom end action or force setting")
+        state_key = "desired_states" if source_smart else ("s_light" if source.get("sact")==2 else "s_dimmer")
+        state = source.get(state_key, {})
+        if not isinstance(state, dict):
+            raise ScheduleError("Unrecognized schedule action")
+        if source_smart:
+            on = state.get("on", {"on":True,"off":False}.get(source.get("s_action")))
+        elif state_key == "s_light":
+            on = {0:False,1:True}.get(state.get("on_off"))
+        else:
+            on = {0:False,1:True}.get(source.get("sact"))
+        if type(on) is not bool:
+            raise ScheduleError("Unsupported schedule power action")
+        # Never silently discard brightness, color, or other custom light state.
+        extra = set(state) - {"on","on_off","transition_period","mode"}
+        if extra or state.get("mode", "last_status") != "last_status":
+            raise ScheduleError("Schedule includes custom light settings that cannot be copied safely")
+        minute = source.get("s_min" if source_smart else "smin", 0)
+        if type(minute) is not int or not 0 <= minute < 1440:
+            raise ScheduleError("Invalid source schedule time")
+        data = {"time":f"{minute//60:02}:{minute%60:02}", "turn_on":on, "enabled":_bool(source.get("enable"))}
+        if source.get("name"): data["name"] = source["name"]
+        repeat = source.get("mode") if source_smart else source.get("repeat")
+        if repeat == ("repeat" if source_smart else 1):
+            if source_smart:
+                mask = source.get("week_day", 0)
+                if type(mask) is not int or not 0 < mask <= 127:
+                    raise ScheduleError("Invalid source weekdays")
+                data["days"] = [d for i,d in enumerate(DAYS) if mask & (1<<i)]
+            else:
+                weekdays = source.get("wday", [])
+                if not isinstance(weekdays,list) or len(weekdays)!=7:
+                    raise ScheduleError("Invalid source weekdays")
+                data["days"] = [d for i,d in enumerate(DAYS) if _bool(weekdays[i])]
+        elif repeat == ("once" if source_smart else 0):
+            try:
+                data["date"] = date(source["year"],source["month"],source["day"]).isoformat()
+            except (KeyError, ValueError, TypeError) as exc:
+                raise ScheduleError("Source one-time rule does not contain a valid date") from exc
+        else:
+            raise ScheduleError("Unknown source repeat type")
+        if "transition_period" in state:
+            ms = state["transition_period"]
+            if type(ms) not in (int,float):
+                raise ScheduleError("Invalid source fade duration")
+            seconds = 0 if state_key=="s_dimmer" and ms==1000 else ms/1000
+            if not self.fade_supported(destination_rules):
+                # A dimmer's instantaneous action has the same effect on a relay.
+                if seconds != 0:
+                    raise ScheduleError("Destination does not support the source fade duration")
+            else:
+                data["fade_seconds"] = seconds
+        rule = self.build(data,native_fade_field=self.fade_format(destination_rules))
+        if self.smart and destination_rules and "s_action" in destination_rules[0] and "desired_states" not in destination_rules[0] and "fade_seconds" not in data:
+            rule["s_action"] = "on" if on else "off"
+            rule.pop("desired_states",None)
+        if mode != "normal":
+            offset = source.get("time_offset" if source_smart else "soffset", 0)
+            if type(offset) is not int:
+                raise ScheduleError("Invalid source solar offset")
+            if self.smart:
+                rule.update(s_type=mode,time_offset=offset)
+                # s_min is a firmware-computed value for sun-based schedules.
+            else:
+                rule.update(stime_opt={"sunrise":1,"sunset":2}[mode],soffset=offset)
+                if not source_smart:
+                    for key in ("latitude","longitude"):
+                        if key in source: rule[key]=source[key]
+        return rule
+
+    async def add_prepared(self, rule, before=None):
+        """Add a new native rule, verify its ID and timing, never retry writes."""
+        before = before if before is not None else await self.list()
+        result = await self.rpc("add_schedule_rule" if self.smart else "add_rule", rule)
+        old_ids = {str(r.get("id")) for r in before["rules"]}
+        after = await self.list()
+        new_ids = {str(r.get("id")) for r in after["rules"]} - old_ids
+        rule_id = str(result["id"]) if result.get("id") else (next(iter(new_ids)) if len(new_ids)==1 else None)
+        if not rule_id or rule_id not in new_ids:
+            raise ScheduleError("Create response could not be verified; list rules before retrying")
+        saved = find_rule(after["rules"], rule_id)
+        self.verify(saved, rule)
+        if self.smart and rule.get("s_type") in ("sunrise","sunset") and saved.get("time_offset",0)!=rule.get("time_offset",0):
+            raise ScheduleError("Device did not store the solar offset")
+        if not self.smart and rule.get("stime_opt") in (1,2) and saved.get("soffset",0)!=rule.get("soffset",0):
+            raise ScheduleError("Device did not store the solar offset")
+        return {"id":rule_id,"rule":saved,"scheduler_enabled":after.get("scheduler_enabled")}
+
     async def execute(self, action, data):
         if action == "list":
             return await self.list()
@@ -233,17 +327,7 @@ class Backend:
                 if "fade_seconds" not in data and rules and "s_action" in rules[0] and "desired_states" not in rules[0]:
                     rule["s_action"] = "on" if data["turn_on"] else "off"
                     rule.pop("desired_states", None)
-            result = await self.rpc("add_schedule_rule" if self.smart else "add_rule", rule)
-            rule_id = result.get("id")
-            after = await self.list()
-            if not rule_id:
-                new_ids = {str(r.get("id")) for r in after["rules"]} - {str(r.get("id")) for r in rules}
-                if len(new_ids) != 1:
-                    raise ScheduleError("Create response could not be verified; list rules before retrying")
-                rule_id = new_ids.pop()
-            saved = find_rule(after["rules"], str(rule_id))
-            self.verify(saved, rule)
-            return {"id": str(rule_id), "rule": saved, "scheduler_enabled": after.get("scheduler_enabled")}
+            return await self.add_prepared(rule, before)
         rule_id = data["rule_id"]
         old = find_rule(rules, rule_id)
         if action == "delete":
@@ -274,6 +358,8 @@ class Backend:
         # Compare requested scheduling semantics, not firmware-added metadata.
         keys = ("enable", "mode", "s_type", "s_min", "week_day", "year", "month", "day", "s_action") if self.smart else ("enable", "repeat", "wday", "stime_opt", "smin", "sact", "year", "month", "day")
         for key in keys:
+            if (key == "smin" and expected.get("stime_opt") in (1,2)) or (key == "s_min" and expected.get("s_type") in ("sunrise","sunset")):
+                continue
             if key not in expected:
                 continue
             if key == "enable" and key in actual:

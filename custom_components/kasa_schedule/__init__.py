@@ -51,6 +51,12 @@ CALENDAR_TEMPLATE = vol.Schema({
     vol.Required("enabled"): cv.boolean,
 })
 CALENDAR_SCHEMAS = {
+    "copy_schedules": vol.Schema({**TARGET,
+        vol.Required("destination"): vol.Schema(TARGET),
+        vol.Exclusive("rule_id", "selection"): cv.string,
+        vol.Exclusive("template_id", "selection"): cv.string,
+    }),
+    "delete_all_schedules": vol.Schema(TARGET),
     "calendar_get": vol.Schema({}),
     "calendar_settings": vol.Schema({
         vol.Optional("enabled"):cv.boolean, vol.Optional("diaspora"):cv.boolean,

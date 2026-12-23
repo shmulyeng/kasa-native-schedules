@@ -5,7 +5,7 @@ const registered=new Map([["kasa-schedules-panel",class OldPanel{}]]);
 globalThis.customElements={get:n=>registered.get(n),define:(n,c)=>registered.set(n,c)};
 const source=fs.readFileSync(new URL("../custom_components/kasa_schedule/frontend/panel.js", import.meta.url),"utf8");
 const {ruleView,groupDevices,KasaSchedulesPanel}=await import("data:text/javascript;base64,"+Buffer.from(source).toString("base64"));
-assert.equal(registered.get("kasa-schedules-panel-v0-4-8"),KasaSchedulesPanel);
+assert.equal(registered.get("kasa-schedules-panel-v0-4-9"),KasaSchedulesPanel);
 assert.notEqual(registered.get("kasa-schedules-panel"),KasaSchedulesPanel);
 let v=ruleView({id:"f",name:"Friday",enable:1,repeat:1,wday:[0,0,0,0,0,1,0],smin:960,stime_opt:0,sact:1});
 assert.equal(v.when,"4:00 PM");assert.equal(v.on,true);assert.deepEqual(v.days,["fri"]);assert.equal(v.enabled,true);
