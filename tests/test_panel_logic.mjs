@@ -3,7 +3,7 @@ import fs from "node:fs";
 globalThis.HTMLElement=class{};
 globalThis.customElements={get:()=>undefined,define:()=>{}};
 const source=fs.readFileSync(new URL("../custom_components/kasa_schedule/frontend/panel.js", import.meta.url),"utf8");
-const {ruleView,KasaSchedulesPanel}=await import("data:text/javascript;base64,"+Buffer.from(source).toString("base64"));
+const {ruleView,groupDevices,KasaSchedulesPanel}=await import("data:text/javascript;base64,"+Buffer.from(source).toString("base64"));
 let v=ruleView({id:"f",name:"Friday",enable:1,repeat:1,wday:[0,0,0,0,0,1,0],smin:960,stime_opt:0,sact:1});
 assert.equal(v.when,"4:00 PM");assert.equal(v.on,true);assert.deepEqual(v.days,["fri"]);assert.equal(v.enabled,true);
 v=ruleView({id:"x",enable:false,mode:"repeat",week_day:42,s_type:"normal",s_min:1380,desired_states:{on:false}});
@@ -21,7 +21,7 @@ v=ruleView({id:"hs220",sact:0,s_dimmer:{transition_period:600000}});
 assert.equal(v.fade,600);assert.equal(v.on,false);
 const devices=[{device_id:"p",native_id:"p1",alias:"Main",kind:"wallswitch",schedulable:true},{device_id:"q",native_id:"q2",alias:"Outlet",kind:"plug",outlet:2,schedulable:true},{device_id:"r",native_id:"r1",alias:"Unavailable",kind:"plug",schedulable:true},{device_id:"s",native_id:"s1",alias:"Camera",kind:"camera",schedulable:false}];
 const panel=Object.create(KasaSchedulesPanel.prototype);
-Object.assign(panel,{devices:[],data:new Map(),writeErrors:new Map(),collapsed:new Set(),busy:new Set(),loading:false,render:()=>{},_hass:{callWS:async m=>{
+Object.assign(panel,{devices:[],data:new Map(),writeErrors:new Map(),collapsed:new Set(),busy:new Set(),readVersions:new Map(),generation:0,cacheKey:null,loading:false,render:()=>{},_hass:{callWS:async m=>{
   calls.push(m);
   if(m.service==="list_devices")return {response:{devices}};
   if(m.service_data.device_id==="r")throw Error("Device offline");
@@ -52,4 +52,51 @@ assert.ok(dialog.innerHTML.includes('value="60" selected'));
 panel.data.set("q2:2",{protocol:"iot",supports_fade:false});
 panel.openEditor(devices[1]);
 assert.ok(!dialog.innerHTML.includes('name="fade"'));
+const memory=new Map();
+globalThis.localStorage={getItem:k=>memory.get(k)??null,setItem:(k,v)=>memory.set(k,v)};
+const fresh=()=>Object.assign(Object.create(KasaSchedulesPanel.prototype),{devices:[],data:new Map(),writeErrors:new Map(),collapsed:new Set(),busy:new Set(),readVersions:new Map(),generation:0,cacheKey:"user-1",loading:false,render:()=>{}});
+const cached=fresh();
+cached.devices=[devices[0]];cached.data.set("p1:",{rules:[{id:"old",enable:0}],protocol:"iot",readAt:Date.now()});cached.saveCache();
+const reopened=fresh();reopened.loadCache();
+assert.equal(reopened.data.get("p1:").rules[0].id,"old");
+assert.equal(reopened.data.get("p1:").cached,true);
+const other=fresh();other.cacheKey="user-2";other.loadCache();assert.equal(other.devices.length,0);
+let finishRead, finishDiscovery;
+const pendingRead=new Promise(r=>finishRead=r), pendingDiscovery=new Promise(r=>finishDiscovery=r);
+let reads=0;const calls2=[];
+reopened.rpc=async (action,data)=>{
+  calls2.push(action);
+  if(action==="list_devices")return pendingDiscovery;
+  if(action==="list"){reads++;return reads===1?pendingRead:{rules:[{id:"old",enable:1}],protocol:"iot"};}
+  if(action==="enable")return {id:"old",rule:{id:"old",enable:1}};
+};
+const refresh=reopened.refreshAll();
+assert.equal(reopened.data.get("p1:").rules[0].enable,0);
+assert.ok(!reopened.deviceCard(devices[0]).match(/data-action="enable"[^>]*disabled/));
+finishDiscovery({devices:[devices[0]]});await new Promise(resolve=>setImmediate(resolve));
+assert.equal(reopened.data.get("p1:").loading,true);
+const write=reopened.write(devices[0],"enable",{rule_id:"old"});
+await write;
+assert.equal(reopened.data.get("p1:").rules[0].enable,1);
+finishRead({rules:[{id:"old",enable:0}],protocol:"iot"});await refresh;
+assert.equal(reopened.data.get("p1:").rules[0].enable,1,"stale in-flight read must not overwrite confirmed write");
+reopened.rpc=async()=>{throw Error("Offline")};
+await reopened.readDevice(devices[0]);
+assert.equal(reopened.data.get("p1:").rules[0].enable,1);
+assert.equal(reopened.data.get("p1:").cached,true);
+assert.ok(reopened.deviceCard(devices[0]).includes("showing last known schedules"));
+const week=reopened.ruleRow(devices[0],{id:"week",name:"Week",repeat:1,wday:[1,0,1,0,1,0,1],sact:1,enable:1,stime_opt:0,smin:600},false);
+assert.equal((week.match(/class="day /g)||[]).length,7);
+assert.ok(week.includes("rule-week"));
+const groups=groupDevices([
+  {alias:"Kitchen lights",floor_id:"first",floor_name:"First Floor",floor_level:1,area_id:"kit",area_name:"Kitchen"},
+  {alias:"Basement",floor_id:"base",floor_name:"Basement",floor_level:-1,area_id:"hall",area_name:"Hall"},
+  {alias:"Outlet B",floor_id:"first",floor_name:"First Floor",floor_level:1,area_id:"kit",area_name:"Kitchen"},
+  {alias:"No room"},
+  {alias:"Garage",area_id:"garage",area_name:"Garage"}
+]);
+assert.deepEqual(groups.map(f=>f.name),["Basement","First Floor","No floor assigned"]);
+assert.equal(groups[1].rooms[0].devices.length,2);
+assert.deepEqual(groups[2].rooms.map(r=>r.name),["Garage","Unassigned"]);
+console.log("Cache, background refresh, offline preservation, race protection and weekday strip passed.");
 console.log("Frontend logic passed: legacy/SMART formatting, dates, solar, discovery, outlet targeting, failed reads, writes.");

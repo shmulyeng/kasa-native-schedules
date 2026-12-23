@@ -1,5 +1,5 @@
 # Kasa Native Schedules for Home Assistant
-Version 0.3.0 — beta with native schedule fade duration
+Version 0.4.0 — grouped schedules, full-width weekdays, cached background refresh
 
 Manage schedules stored inside TP-Link Kasa switches and outlets. This is a companion integration to the built-in **TP-Link Smart Home** integration, not a replacement. It uses that integration's already authenticated python-kasa device connection (including newer encrypted connections when supported by the installed Home Assistant version). No additional cloud account or credentials are collected.
 
@@ -24,14 +24,26 @@ No schedule is automatically created, enabled, or changed upon installation.
 
 After installation or an update, restart Home Assistant if prompted. Open **Kasa Schedules** in the left sidebar (administrators only). The panel displays switches and individual outlets discovered by the loaded TP-Link Smart Home integration. It reads their schedules directly, with up to four simultaneous reads and per-device error handling.
 
-- Search by name, model or IP, and filter devices by schedule status.
-- See schedule names, local times, active weekdays, ON/OFF actions and enabled/disabled status.
+- Devices grouped by Home Assistant floors and areas (rooms), ordered by floor level and room name. An outlet inherits its parent’s room if it has no own assignment; an unambiguous entity-level area can also be used. Unassigned devices have their own group.
+- Search by device name, model, IP, room or floor, and filter devices by schedule status.
+- See schedule names, prominent local times, full-width seven-column weekdays, ON/OFF actions, fade and enabled/disabled status.
 - Refresh individual devices or the full list; expand/collapse device cards.
 - Create or edit fixed-time weekly and dated rules; enable, disable or delete existing rules.
 - Inspect raw device rule data and capacity when the device reports it.
 - Enable the entire legacy scheduler only after an explicit confirmation if it is disabled.
 
 New UI-created schedules start disabled so they can be reviewed first. The panel never creates or changes rules automatically. If a device fails to answer, its card shows the error rather than displaying zero rules. Devices whose TP-Link integration has not loaded are not discoverable until that integration reconnects. The panel uses the existing kasa_schedule actions and verified device IDs; it does not poll on every Home Assistant state change.
+
+The panel instantly restores the last successful schedule results from browser local storage,
+scoped to the signed-in Home Assistant user and origin, for up to seven days. Each card
+shows the last read time; results that are not current are marked cached. Refresh starts
+in the background when entering the page and repeats every two minutes while the document
+is visible. You can search, expand cards, create, edit, enable, disable or delete while
+other devices or the list are refreshing. Only an active write locks its own device.
+The panel ignores older in-flight read responses after a write. Failed reads retain
+last-known schedules with an error. The cache is not a source of truth: all mutations
+are sent to the device and verified by the existing backend. Clearing browser site data
+removes saved results; no cache is uploaded or stored in the HA server.
 
 ## Actions
 

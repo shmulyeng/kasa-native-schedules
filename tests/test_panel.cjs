@@ -10,7 +10,8 @@ const {chromium} = require("playwright");
   try {
     const page=await browser.newPage({viewport:{width:1200,height:900}});
     const errors=[];page.on("pageerror",e=>errors.push(e.message));
-    await page.setContent("<!doctype html><html><body style='margin:0;font-family:Arial'><kasa-schedules-panel></kasa-schedules-panel></body></html>");
+    await page.route("http://kasa.test/", route=>route.fulfill({contentType:"text/html",body:"<!doctype html><html><body style='margin:0;font-family:Arial'><kasa-schedules-panel></kasa-schedules-panel></body></html>"}));
+    await page.goto("http://kasa.test/");
     await page.addScriptTag({type:"module",content:fs.readFileSync(path.join(__dirname,"../custom_components/kasa_schedule/frontend/panel.js"),"utf8")});
     await page.evaluate(async()=>{
       await customElements.whenDefined("kasa-schedules-panel");
@@ -18,7 +19,7 @@ const {chromium} = require("playwright");
       const smart={id:"night",enable:true,mode:"repeat",week_day:127,s_type:"normal",s_min:1380,desired_states:{on:false}};
       const rules={a:[friday], b:[smart], c:[]};
       const devices=[
-        {device_id:"a",native_id:"a1",kind:"wallswitch",alias:"Main Shul",model:"HS200",host:"192.168.1.100",schedulable:true},
+        {device_id:"a",native_id:"a1",kind:"wallswitch",alias:"Main Shul",model:"HS200",host:"192.168.1.100",schedulable:true,floor_id:"first",floor_name:"First Floor",floor_level:1,area_id:"main",area_name:"Main Room"},
         {device_id:"b",native_id:"b1",outlet:2,kind:"plug",alias:"Lobby",parent_alias:"Power Strip",model:"HS300",host:"192.168.1.102",schedulable:true},
         {device_id:"c",native_id:"c1",kind:"plug",alias:"Office",model:"KP115",host:"192.168.1.103",schedulable:true},
         {device_id:"x",native_id:"x1",kind:"camera",alias:"Camera",schedulable:false},
@@ -26,7 +27,7 @@ const {chromium} = require("playwright");
       ];
       const calls=[];
       window.mockCalls=calls;
-      document.querySelector("kasa-schedules-panel").hass={callWS:async msg=>{
+      document.querySelector("kasa-schedules-panel").hass={user:{id:"test-user"},callWS:async msg=>{
         calls.push(msg);
         const d=msg.service_data, action=msg.service;
         if(action==="list_devices")return {response:{devices}};
@@ -44,6 +45,8 @@ const {chromium} = require("playwright");
     await page.getByText("Unable to reach device",{exact:true}).waitFor();
     assert.equal(await page.locator("article.device").count(),4);
     assert.equal(await page.getByText("Camera",{exact:true}).count(),0);
+    assert.equal(await page.getByText("First Floor",{exact:true}).count(),1);
+    assert.equal(await page.getByText("Main Room",{exact:true}).count(),1);
     assert.equal(await page.getByText("4:00 PM",{exact:true}).count(),1);
     assert.equal(await page.getByText("11:00 PM",{exact:true}).count(),1);
     await page.getByRole("searchbox").fill("main");
@@ -71,6 +74,18 @@ const {chromium} = require("playwright");
     assert.equal(create.service_data.time,"19:00");
     assert.equal(calls.some(c=>c.service==="list"&&c.service_data.outlet===2),true);
     assert.equal(errors.length,0,errors.join(", "));
+    // Cache remains available when a new panel instance mounts with discovery pending.
+    await page.evaluate(()=>{
+      const old=document.querySelector("kasa-schedules-panel"), original=old.hass;
+      const next=document.createElement("kasa-schedules-panel");
+      old.replaceWith(next);
+      next.hass={...original,callWS:msg=>msg.service==="list_devices"?new Promise(()=>{}):original.callWS(msg)};
+    });
+    await page.getByText("Friday Lights",{exact:true}).waitFor();
+    assert.equal(await page.getByText("Showing cached schedules · Refreshing in background",{exact:true}).count(),1);
+    assert.equal(await page.getByRole("button",{name:"Disable",exact:true}).first().isEnabled(),true);
+    await page.locator("article.device").filter({hasText:"Main Shul"}).getByRole("button",{name:"Edit",exact:true}).click();
+    await page.getByRole("button",{name:"Cancel",exact:true}).click();
     await page.setViewportSize({width:390,height:844});
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);
     console.log("Panel smoke test passed: device discovery, lists, filtering, outlet targeting, create/edit/enable/delete, mobile width.");

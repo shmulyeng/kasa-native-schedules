@@ -7,7 +7,9 @@ import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
-from homeassistant.helpers import config_validation as cv, device_registry as dr
+from homeassistant.helpers import (area_registry as ar, config_validation as cv,
+                                   device_registry as dr, floor_registry as fr,
+                                   entity_registry as er)
 
 from .backend import Backend, ScheduleError
 from .const import DAYS, DOMAIN
@@ -81,6 +83,31 @@ def resolve(hass, device_id, outlet=None):
     return parent, device
 
 
+def device_location(record, parent_record, areas, floors, entities):
+    """Prefer a device's own area, then its uniquely assigned entity area or parent's area."""
+    area_id = None
+    for candidate in (record, parent_record):
+        if candidate is None:
+            continue
+        if candidate.area_id:
+            area_id = candidate.area_id
+            break
+        assigned = {entry.area_id for entry in er.async_entries_for_device(entities, candidate.id)
+                    if entry.area_id}
+        if len(assigned) == 1:
+            area_id = assigned.pop()
+            break
+    area = areas.async_get_area(area_id) if area_id else None
+    floor = floors.async_get_floor(area.floor_id) if area and area.floor_id else None
+    return {
+        "area_id": area.id if area else None,
+        "area_name": area.name if area else None,
+        "floor_id": area.floor_id if floor else None,
+        "floor_name": floor.name if floor else None,
+        "floor_level": floor.level if floor else None,
+    }
+
+
 def make_backend(device):
     from kasa.iot import IotDevice
     from kasa.smart import SmartDevice
@@ -129,7 +156,9 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
             if action == "list_devices":
                 result = {"devices": []}
                 registry = dr.async_get(hass)
+                areas, floors, entities = ar.async_get(hass), fr.async_get(hass), er.async_get(hass)
                 for entry, parent in roots(hass):
+                    parent_record = registry.async_get_device(identifiers={("tplink", str(parent.device_id))})
                     for device in (parent, *parent.children):
                         record = registry.async_get_device(identifiers={("tplink", str(device.device_id))})
                         kind = device.device_type.name.lower()
@@ -137,9 +166,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
                                        if d.device_id == device.device_id), None)
                         # Some multi-channel switches share one HA registry entry.
                         if record is None and outlet is not None:
-                            record = registry.async_get_device(
-                                identifiers={("tplink", str(parent.device_id))}
-                            )
+                            record = parent_record
                         result["devices"].append({
                             "device_id": record.id if record else None,
                             "alias": device.alias, "model": device.model,
@@ -149,6 +176,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
                             "kind": kind,
                             "schedulable": kind in SCHEDULABLE_KINDS and not device.children,
                             "available": bool(getattr(device, "is_available", True)),
+                            **device_location(record, parent_record, areas, floors, entities),
                         })
                 return result
             parent, device = resolve(hass, data.pop("device_id"), data.pop("outlet", None))
