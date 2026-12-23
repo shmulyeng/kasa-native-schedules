@@ -1,5 +1,5 @@
 /* Kasa Native Schedules — no external JS or CSS dependencies. */
-const PANEL_VERSION = "0.4.2";
+const PANEL_VERSION = "0.4.3";
 const PANEL_ELEMENT = "kasa-schedules-panel-v"+PANEL_VERSION.replaceAll(".","-");
 const DAYS = ["sun","mon","tue","wed","thu","fri","sat"];
 const LABELS = ["S","M","T","W","T","F","S"];
@@ -50,7 +50,9 @@ function ruleView(r) {
   else if ([0,1].includes(r.sact)) on = r.sact === 1;
   const when = time ? prettyClock(time) : solar ? solar[0].toUpperCase()+solar.slice(1)+(offset ? " "+(offset>0?"+":"")+offset+" min":"") : "Device-defined time";
   const rawFade=smart ? r.desired_states?.transition_period : (r.s_dimmer?.transition_period ?? r.s_light?.transition_period);
-  const fade=typeof rawFade==="number" && Number.isFinite(rawFade) && rawFade>=0 ? rawFade/1000 : undefined;
+  // HS220-style native dimmer schedules store Instant as 1000 ms.
+  const fade=typeof rawFade==="number" && Number.isFinite(rawFade) && rawFade>=0
+    ? (!smart && r.s_dimmer?.transition_period===1000 ? 0 : rawFade/1000) : undefined;
   return {time, when, repeat, days, date, on, fade, enabled: enabled(r.enable), name:r.name || "", id:String(r.id ?? ""), solar};
 }
 const styles = `
@@ -319,7 +321,10 @@ class KasaSchedulesPanel extends HTMLElement {
     const dialog=this.shadowRoot.querySelector("dialog");
     const scheduleData=this.data.get(this.id(d))||{};
     const canFade=scheduleData.supports_fade && (!rule || scheduleData.protocol!=="smart" || rule.desired_states?.on!==undefined);
-    const fadeOptions=[...new Set([...FADE_PRESETS,...(r.fade===undefined?[]:[r.fade])])].sort((a,b)=>a-b);
+    const instantIsOneSecond=typeof rule?.s_dimmer?.transition_period==="number" ||
+      (rule?.s_light?.transition_period===undefined && scheduleData.fade_format==="s_dimmer");
+    const presets=instantIsOneSecond?FADE_PRESETS.filter(v=>v!==1):FADE_PRESETS;
+    const fadeOptions=[...new Set([...presets,...(r.fade===undefined?[]:[r.fade])])].sort((a,b)=>a-b);
     const mode=rule?(r.repeat?"weekly":r.date?"once":"keep"):"weekly";
     dialog.innerHTML=`<h3>${rule?"Edit schedule":"New schedule"}</h3><div class="muted">${esc(this.deviceName(d))}</div>
       <form id="editor"><div class="field" ${(this.data.get(this.id(d))?.protocol==="smart"&&!r.name)?"hidden":""}><label for="rule-name">Name (optional)</label><input id="rule-name" name="name" maxlength="64" value="${esc(r.name)}" placeholder="e.g. Shabbos lights"></div>

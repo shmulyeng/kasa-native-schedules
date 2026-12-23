@@ -84,7 +84,8 @@ class Backend:
                 raise ScheduleError("Unexpected legacy rule list")
             return {"protocol": "iot", "rules": rules,
                     "scheduler_enabled": result.get("enable"),
-                    "count": len(rules), "supports_fade": self.fade_supported(rules)}
+                    "count": len(rules), "supports_fade": self.fade_supported(rules),
+                    "fade_format": self.fade_format(rules)}
         rules = []
         for _ in range(128):
             result = await self.rpc("get_schedule_rules", {"start_index": len(rules)})
@@ -96,7 +97,8 @@ class Backend:
             if len(rules) >= total:
                 return {"protocol": "smart", "rules": rules, "count": len(rules),
                         "max_rules": result.get("schedule_rule_max_count"),
-                        "supports_fade": self.fade_supported(rules)}
+                        "supports_fade": self.fade_supported(rules),
+                        "fade_format": self.fade_format(rules)}
             if not page:
                 raise ScheduleError("Incomplete SMART schedule pagination")
         raise ScheduleError("Too many schedule pages")
@@ -187,6 +189,10 @@ class Backend:
                 if not isinstance(state, dict) or "on" not in state:
                     raise ScheduleError("This SMART rule does not expose a compatible light state for fade")
             elif field == "s_dimmer":
+                # HS220 native schedules encode the Kasa app’s Instant option
+                # as 1000 ms. A zero transition is rejected by this firmware.
+                if ms == 0:
+                    ms = 1000
                 if rule.get("sact") not in (0, 1):
                     raise ScheduleError("Cannot apply a dimmer fade to an unrecognized power action")
                 state = rule.setdefault(field, {})

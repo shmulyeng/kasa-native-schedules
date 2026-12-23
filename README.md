@@ -1,5 +1,5 @@
 # Kasa Native Schedules for Home Assistant
-Version 0.4.2 — grouped schedules, full-width weekdays, cached background refresh
+Version 0.4.3 — correct Instant fade encoding for HS220-style native dimmers
 
 Manage schedules stored inside TP-Link Kasa switches and outlets. This is a companion integration to the built-in **TP-Link Smart Home** integration, not a replacement. It uses that integration's already authenticated python-kasa device connection (including newer encrypted connections when supported by the installed Home Assistant version). No additional cloud account or credentials are collected.
 
@@ -178,6 +178,9 @@ data:
 ```
 
 The value is in seconds (0 = instant, maximum 3600; firmware may accept fewer options).
+HS220-style `s_dimmer` schedules store Instant as 1000 ms rather than 0 ms;
+v0.4.3 translates this value for both display and writes. Other native fade
+formats retain their original duration mapping.
 No Home Assistant automation is created. The integration checks the exact
 stored fade value after writing. If the selector does not appear on SMART firmware,
 create a faded schedule using the Kasa app and refresh; if it is still absent,

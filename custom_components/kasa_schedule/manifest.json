@@ -1,7 +1,7 @@
 {
   "domain": "kasa_schedule",
   "name": "Kasa Native Schedules",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "config_flow": true,
   "dependencies": [
     "frontend",
