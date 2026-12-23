@@ -49,6 +49,8 @@ panel.data.set("p1:",{protocol:"iot",supports_fade:true});
 panel.openEditor(devices[0],{id:"fade",sact:2,s_light:{on_off:1,transition_period:60000}});
 assert.ok(dialog.innerHTML.includes('name="fade"'));
 assert.ok(dialog.innerHTML.includes('value="60" selected'));
+assert.ok(dialog.innerHTML.includes('aria-label="Tuesday"'));
+assert.ok(dialog.innerHTML.includes('aria-label="Thursday"'));
 panel.data.set("q2:2",{protocol:"iot",supports_fade:false});
 panel.openEditor(devices[1]);
 assert.ok(!dialog.innerHTML.includes('name="fade"'));
@@ -88,6 +90,9 @@ assert.ok(reopened.deviceCard(devices[0]).includes("showing last known schedules
 const week=reopened.ruleRow(devices[0],{id:"week",name:"Week",repeat:1,wday:[1,0,1,0,1,0,1],sact:1,enable:1,stime_opt:0,smin:600},false);
 assert.equal((week.match(/class="day /g)||[]).length,7);
 assert.ok(week.includes("rule-week"));
+assert.deepEqual([...week.matchAll(/class="day [^"]*"[^>]*>([^<]+)<\/span>/g)].map(m=>m[1]),["S","M","T","W","T","F","S"]);
+assert.ok(week.includes('aria-label="Tuesday, scheduled"'));
+assert.ok(week.includes('aria-label="Thursday, scheduled"'));
 const groups=groupDevices([
   {alias:"Kitchen lights",floor_id:"first",floor_name:"First Floor",floor_level:1,area_id:"kit",area_name:"Kitchen"},
   {alias:"Basement",floor_id:"base",floor_name:"Basement",floor_level:-1,area_id:"hall",area_name:"Hall"},

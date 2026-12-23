@@ -1,6 +1,6 @@
 /* Kasa Native Schedules — no external JS or CSS dependencies. */
 const DAYS = ["sun","mon","tue","wed","thu","fri","sat"];
-const LABELS = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
+const LABELS = ["S","M","T","W","T","F","S"];
 const FULL_DAYS = ["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
 const CACHE_PREFIX = "kasa-schedules:v1:";
 const AUTO_REFRESH_MS = 120000;
@@ -327,7 +327,7 @@ class KasaSchedulesPanel extends HTMLElement {
         ${fadeOptions.map(v=>`<option value="${esc(v)}" ${r.fade===v?"selected":""}>${esc(fadeLabel(v))}</option>`).join("")}</select>
         <div class="muted">Time the device takes to fade in or out after the schedule starts.</div></div>`:""}
       <div class="field"><label for="mode">Repeat</label><select id="mode" name="mode">${rule?'<option value="keep" '+(mode==="keep"?"selected":"")+'>Keep existing</option>':""}<option value="weekly" ${mode==="weekly"?"selected":""}>Weekly</option><option value="once" ${mode==="once"?"selected":""}>One-time date</option></select></div>
-      <fieldset class="field fieldset weekfield" ${mode!=="weekly"?"hidden":""}><legend>Days of week</legend><div class="week">${DAYS.map((day,i)=>`<label><input name="days" type="checkbox" value="${day}" ${r.days.includes(day)?"checked":""}><span>${LABELS[i]}</span></label>`).join("")}</div></fieldset>
+      <fieldset class="field fieldset weekfield" ${mode!=="weekly"?"hidden":""}><legend>Days of week</legend><div class="week">${DAYS.map((day,i)=>`<label title="${FULL_DAYS[i]}"><input name="days" type="checkbox" value="${day}" aria-label="${FULL_DAYS[i]}" ${r.days.includes(day)?"checked":""}><span>${LABELS[i]}</span></label>`).join("")}</div></fieldset>
       <div class="field datefield" ${mode!=="once"?"hidden":""}><label for="date">Date</label><input type="date" id="date" name="date" value="${esc(r.date)}"></div>
       <label class="check"><input type="checkbox" name="enabled" ${r.enabled?"checked":""}>Enabled on device</label>
       <div class="muted">New rules default to disabled so you can verify the device first.</div>

@@ -1,5 +1,5 @@
 # Kasa Native Schedules for Home Assistant
-Version 0.4.0 — grouped schedules, full-width weekdays, cached background refresh
+Version 0.4.1 — grouped schedules, full-width weekdays, cached background refresh
 
 Manage schedules stored inside TP-Link Kasa switches and outlets. This is a companion integration to the built-in **TP-Link Smart Home** integration, not a replacement. It uses that integration's already authenticated python-kasa device connection (including newer encrypted connections when supported by the installed Home Assistant version). No additional cloud account or credentials are collected.
 
@@ -26,7 +26,7 @@ After installation or an update, restart Home Assistant if prompted. Open **Kasa
 
 - Devices grouped by Home Assistant floors and areas (rooms), ordered by floor level and room name. An outlet inherits its parent’s room if it has no own assignment; an unambiguous entity-level area can also be used. Unassigned devices have their own group.
 - Search by device name, model, IP, room or floor, and filter devices by schedule status.
-- See schedule names, prominent local times, full-width seven-column weekdays, ON/OFF actions, fade and enabled/disabled status.
+- See schedule names, prominent local times, full-width seven-column weekdays with single-letter labels, ON/OFF actions, fade and enabled/disabled status.
 - Refresh individual devices or the full list; expand/collapse device cards.
 - Create or edit fixed-time weekly and dated rules; enable, disable or delete existing rules.
 - Inspect raw device rule data and capacity when the device reports it.
