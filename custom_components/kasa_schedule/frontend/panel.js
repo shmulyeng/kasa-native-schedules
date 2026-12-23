@@ -9,7 +9,7 @@ const prettyClock = t => {
   const [h,m] = t.split(":").map(Number);
   return (h % 12 || 12)+":"+String(m).padStart(2,"0")+(h < 12 ? " AM":" PM");
 };
-const FADE_PRESETS = [0,5,15,30,60,300,600,900,1800,2700,3600];
+const FADE_PRESETS = [0,1,5,15,30,60,300,600,900,1800,2700,3600];
 const fadeLabel = seconds => seconds === 0 ? "Instant" : seconds >= 60 && seconds % 60 === 0
   ? (seconds/60)+" minute"+(seconds===60?"":"s") : seconds+" second"+(seconds===1?"":"s");
 function ruleView(r) {
@@ -29,7 +29,7 @@ function ruleView(r) {
   } else if (r.sact === 2 && r.s_light?.on_off !== undefined) on = enabled(r.s_light.on_off);
   else if ([0,1].includes(r.sact)) on = r.sact === 1;
   const when = time ? prettyClock(time) : solar ? solar[0].toUpperCase()+solar.slice(1)+(offset ? " "+(offset>0?"+":"")+offset+" min":"") : "Device-defined time";
-  const rawFade=smart ? r.desired_states?.transition_period : r.s_light?.transition_period;
+  const rawFade=smart ? r.desired_states?.transition_period : (r.s_dimmer?.transition_period ?? r.s_light?.transition_period);
   const fade=typeof rawFade==="number" && Number.isFinite(rawFade) && rawFade>=0 ? rawFade/1000 : undefined;
   return {time, when, repeat, days, date, on, fade, enabled: enabled(r.enable), name:r.name || "", id:String(r.id ?? ""), solar};
 }

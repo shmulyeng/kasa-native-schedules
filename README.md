@@ -143,7 +143,7 @@ The integration is designed for switch, dimmer, and socket device classes suppor
 - Newer SMART/KLAP/AES models: separate adapter for get_schedule_rules/add_schedule_rule/edit_schedule_rule/remove_schedule_rules; feature and authentication dependent. Older SMART action formats are inferred from existing rules when available. An empty device whose firmware requires the older format may reject creation.
 - Matter-only devices or models not connected successfully via the built-in TP-Link integration: unsupported.
 - TPAP or other unsupported encrypted firmware: requires compatible python-kasa support in the installed Home Assistant integration first.
-- Dimmer schedules: v0.3.0 adds per-rule fade duration (not global fade settings). Legacy dimmers use `s_light.transition_period` in milliseconds; SMART firmware is offered fade only when existing native rules demonstrate a numeric `desired_states.transition_period` field. Both are beta; support varies by firmware. Existing brightness/preset fields are preserved; dedicated brightness editing is not included.
+- Dimmer schedules: v0.3.0 adds per-rule fade duration (not global fade settings). HS220 and compatible legacy dimmers use `s_dimmer.transition_period` in milliseconds with the original ON/OFF action unchanged; older light-state rules with `s_light.transition_period` are also recognized; SMART firmware is offered fade only when existing native rules demonstrate a numeric `desired_states.transition_period` field. Both are beta; support varies by firmware. Existing brightness/preset fields are preserved; dedicated brightness editing is not included.
 - Solar rules: existing solar rules can be listed and enabled/disabled with their original timing retained; no sunrise/sunset create selector is provided.
 - Global enable and next-action support differ across models.
 - Cameras, bulbs, hubs and non-switch products are out of scope.
@@ -170,7 +170,7 @@ No Home Assistant automation is created. The integration checks the exact
 stored fade value after writing. If the selector does not appear on SMART firmware,
 create a faded schedule using the Kasa app and refresh; if it is still absent,
 report the raw device rule, model, hardware and firmware versions.
-The legacy schedule representation is documented by an actual [python-kasa bulb fixture](https://github.com/python-kasa/python-kasa/blob/44bf98c8c2b5fc6f2b4681348f131aa7c3c816cf/tests/fixtures/iot/KL110B%28UN%29_1.0_1.8.11.json);
+The HS220 representation is confirmed by a user-supplied raw schedule (600000 ms = 10 minutes). The alternate legacy light-state representation is documented by an actual [python-kasa bulb fixture](https://github.com/python-kasa/python-kasa/blob/44bf98c8c2b5fc6f2b4681348f131aa7c3c816cf/tests/fixtures/iot/KL110B%28UN%29_1.0_1.8.11.json);
 physical dimmer verification is still needed.
 
 ### Reliability and troubleshooting

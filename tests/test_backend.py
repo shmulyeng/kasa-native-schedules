@@ -153,18 +153,44 @@ class TestBackend(unittest.IsolatedAsyncioTestCase):
         self.assertTrue((await b.list())["supports_fade"])
         created = await b.execute("create", {"time":"18:00","turn_on":True,"fade_seconds":60})
         r = created["rule"]
-        self.assertEqual(r["sact"], 2)
-        self.assertEqual(r["s_light"]["transition_period"], 60000)
+        self.assertEqual(r["sact"], 1)
+        self.assertNotIn("s_light", r)
+        self.assertEqual(r["s_dimmer"]["transition_period"], 60000)
         rid = r["id"]
-        fake.rules[0]["s_light"]["brightness"] = 70
+        fake.rules[0]["s_dimmer"]["brightness"] = 70
         r = (await b.execute("update", {"rule_id":rid,"fade_seconds":300}))["rule"]
-        self.assertEqual(r["s_light"]["transition_period"], 300000)
-        self.assertEqual(r["s_light"]["brightness"],70)
+        self.assertEqual(r["s_dimmer"]["transition_period"], 300000)
+        self.assertEqual(r["s_dimmer"]["brightness"],70)
         r = (await b.execute("disable", {"rule_id":rid}))["rule"]
-        self.assertEqual(r["s_light"]["transition_period"], 300000)
+        self.assertEqual(r["s_dimmer"]["transition_period"], 300000)
         r = (await b.execute("update", {"rule_id":rid,"fade_seconds":0,"turn_on":False}))["rule"]
-        self.assertEqual(r["s_light"]["on_off"],0)
-        self.assertEqual(r["s_light"]["transition_period"],0)
+        self.assertEqual(r["sact"],0)
+        self.assertEqual(r["s_dimmer"]["transition_period"],0)
+
+    async def test_hs220_sample(self):
+        fake = FakeDevice(False)
+        # Modelled on the user's actual HS220 native rule, including solar offset.
+        old = {"id":"x","name":"Schedule Rule","enable":0,"wday":[0,0,0,0,1,1,1],
+               "stime_opt":2,"smin":964,"soffset":-30,"sact":1,
+               "s_dimmer":{"transition_period":1000},"eact":-1,"repeat":1}
+        fake.rules = [old]
+        b = Backend(fake.rpc,dimmer=True)
+        result = await b.execute("update",{"rule_id":"x","fade_seconds":600})
+        rule = result["rule"]
+        self.assertEqual(rule["s_dimmer"]["transition_period"],600000)
+        for k in ("sact","stime_opt","smin","soffset","wday","enable"):
+            self.assertEqual(rule[k],old[k])
+        self.assertNotIn("s_light",rule)
+        turned = (await b.execute("enable",{"rule_id":"x"}))["rule"]
+        self.assertEqual(turned["s_dimmer"]["transition_period"],600000)
+
+    async def test_legacy_light_state_fade(self):
+        fake=FakeDevice(False)
+        fake.rules=[{"id":"x","enable":1,"sact":2,"s_light":{"on_off":1,"brightness":70,"transition_period":5000}}]
+        b=Backend(fake.rpc)
+        r=(await b.execute("update",{"rule_id":"x","fade_seconds":60}))["rule"]
+        self.assertEqual(r["s_light"],{"on_off":1,"brightness":70,"transition_period":60000})
+        self.assertEqual(r["sact"],2)
 
     async def test_smart_fade_requires_native_field(self):
         fake = FakeDevice(True)

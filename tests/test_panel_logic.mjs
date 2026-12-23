@@ -17,6 +17,8 @@ assert.equal(v.fade,60);assert.equal(v.on,true);
 v=ruleView({id:"fade",desired_states:{on:false,transition_period:0}});
 assert.equal(v.fade,0);assert.equal(v.on,false);
 assert.equal(ruleView({sact:1}).fade,undefined);
+v=ruleView({id:"hs220",sact:0,s_dimmer:{transition_period:600000}});
+assert.equal(v.fade,600);assert.equal(v.on,false);
 const devices=[{device_id:"p",native_id:"p1",alias:"Main",kind:"wallswitch",schedulable:true},{device_id:"q",native_id:"q2",alias:"Outlet",kind:"plug",outlet:2,schedulable:true},{device_id:"r",native_id:"r1",alias:"Unavailable",kind:"plug",schedulable:true},{device_id:"s",native_id:"s1",alias:"Camera",kind:"camera",schedulable:false}];
 const panel=Object.create(KasaSchedulesPanel.prototype);
 Object.assign(panel,{devices:[],data:new Map(),writeErrors:new Map(),collapsed:new Set(),busy:new Set(),loading:false,render:()=>{},_hass:{callWS:async m=>{

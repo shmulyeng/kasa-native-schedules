@@ -48,9 +48,14 @@ def fade_milliseconds(value):
         raise ScheduleError("Fade must be 0–3600 seconds, in whole milliseconds") from exc
 
 
-def has_fade(rule, smart):
-    state = rule.get("desired_states" if smart else "s_light")
-    return isinstance(state, dict) and type(state.get("transition_period")) in (int, float)
+def fade_field(rule, smart):
+    """Detect the native format; HS220 stores transition separately from sact."""
+    keys = ("desired_states",) if smart else ("s_dimmer", "s_light")
+    for key in keys:
+        state = rule.get(key)
+        if isinstance(state, dict) and type(state.get("transition_period")) in (int, float):
+            return key
+    return None
 
 
 class Backend:
@@ -59,10 +64,17 @@ class Backend:
         self.smart = smart
         self.dimmer = dimmer
 
+    def fade_format(self, rules):
+        # Prefer a format actually returned by the device. HS220 and other
+        # legacy dimmers use s_dimmer, with an ordinary relay sact of 0 or 1.
+        for r in rules:
+            field = fade_field(r, self.smart)
+            if field:
+                return field
+        return "s_dimmer" if not self.smart and self.dimmer else None
+
     def fade_supported(self, rules):
-        # Legacy Kasa light schedules have a documented transition_period.
-        # On SMART firmware only offer it when the native rule demonstrates the field.
-        return (not self.smart and self.dimmer) or any(has_fade(r, self.smart) for r in rules)
+        return self.fade_format(rules) is not None
 
     async def list(self):
         if not self.smart:
@@ -89,7 +101,7 @@ class Backend:
                 raise ScheduleError("Incomplete SMART schedule pagination")
         raise ScheduleError("Too many schedule pages")
 
-    def build(self, data, old=None, supports_fade=False):
+    def build(self, data, old=None, native_fade_field=None):
         rule = deepcopy(old) if old else {}
         if not old:
             if self.smart:
@@ -158,7 +170,7 @@ class Backend:
                     rule["s_action"] = "on" if on else "off"
                 if "desired_states" in rule or "s_action" not in rule:
                     rule.setdefault("desired_states", {})["on"] = on
-            elif self.dimmer or rule.get("sact") == 2 or "s_light" in rule:
+            elif rule.get("sact") == 2 or "s_light" in rule:
                 # Dimmers may store light-state rules rather than relay actions.
                 rule["sact"] = 2
                 state = rule.setdefault("s_light", {"mode": "last_status"})
@@ -166,13 +178,20 @@ class Backend:
             else:
                 rule["sact"] = int(on)
         if "fade_seconds" in data:
-            if not (supports_fade or self.fade_supported([old] if old else [])):
+            field = fade_field(rule, self.smart) or native_fade_field or self.fade_format([])
+            if not field:
                 raise ScheduleError("Native scheduled fade is not supported or has not been detected on this device")
             ms = fade_milliseconds(data["fade_seconds"])
-            if self.smart:
-                state = rule.get("desired_states")
+            if field == "desired_states":
+                state = rule.get(field)
                 if not isinstance(state, dict) or "on" not in state:
                     raise ScheduleError("This SMART rule does not expose a compatible light state for fade")
+            elif field == "s_dimmer":
+                if rule.get("sact") not in (0, 1):
+                    raise ScheduleError("Cannot apply a dimmer fade to an unrecognized power action")
+                state = rule.setdefault(field, {})
+                if not isinstance(state, dict):
+                    raise ScheduleError("Unexpected native dimmer state")
             else:
                 state = rule.get("s_light")
                 if not isinstance(state, dict):
@@ -202,7 +221,7 @@ class Backend:
         before = await self.list()
         rules = before["rules"]
         if action == "create":
-            rule = self.build(data, supports_fade=before["supports_fade"])
+            rule = self.build(data, native_fade_field=self.fade_format(rules))
             if self.smart:
                 # Match older firmware's action format when existing rules demonstrate it.
                 if "fade_seconds" not in data and rules and "s_action" in rules[0] and "desired_states" not in rules[0]:
@@ -229,7 +248,7 @@ class Backend:
             return {"id": rule_id, "deleted": True}
         if action in ("enable", "disable"):
             data = {"enabled": action == "enable"}
-        rule = self.build(data, old, supports_fade=before["supports_fade"])
+        rule = self.build(data, old, native_fade_field=self.fade_format(rules))
         await self.rpc("edit_schedule_rule" if self.smart else "edit_rule", rule)
         # Some devices acknowledge edit_rule before the rule is committed.
         # Retry reads only, never the mutation.
@@ -261,8 +280,11 @@ class Backend:
             if state_key in expected:
                 if expected[state_key].get(on_key) != actual.get(state_key, {}).get(on_key):
                     raise ScheduleError("Read-back differs for power state")
-                if "transition_period" in expected[state_key]:
-                    wanted = expected[state_key]["transition_period"]
-                    found = actual.get(state_key, {}).get("transition_period")
-                    if found != wanted:
-                        raise ScheduleError(f"Device did not store fade duration: requested {wanted} ms, read {found!r}")
+        for state_key in ("s_dimmer", "s_light", "desired_states"):
+            state = expected.get(state_key)
+            if isinstance(state, dict) and "transition_period" in state:
+                wanted = state["transition_period"]
+                actual_state = actual.get(state_key)
+                found = actual_state.get("transition_period") if isinstance(actual_state, dict) else None
+                if found != wanted:
+                    raise ScheduleError(f"Device did not store fade duration: requested {wanted} ms, read {found!r}")
