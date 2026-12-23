@@ -14,10 +14,11 @@ v=ruleView({mode:"repeat",s_type:"sunset",time_offset:30,week_day:127,s_action:"
 assert.equal(v.when,"Sunset +30 min");assert.equal(v.time,"");
 const devices=[{device_id:"p",native_id:"p1",alias:"Main",kind:"wallswitch",schedulable:true},{device_id:"q",native_id:"q2",alias:"Outlet",kind:"plug",outlet:2,schedulable:true},{device_id:"r",native_id:"r1",alias:"Unavailable",kind:"plug",schedulable:true},{device_id:"s",native_id:"s1",alias:"Camera",kind:"camera",schedulable:false}];
 const panel=Object.create(KasaSchedulesPanel.prototype);
-Object.assign(panel,{devices:[],data:new Map(),collapsed:new Set(),busy:new Set(),loading:false,render:()=>{},_hass:{callWS:async m=>{
+Object.assign(panel,{devices:[],data:new Map(),writeErrors:new Map(),collapsed:new Set(),busy:new Set(),loading:false,render:()=>{},_hass:{callWS:async m=>{
   calls.push(m);
   if(m.service==="list_devices")return {response:{devices}};
   if(m.service_data.device_id==="r")throw Error("Device offline");
+  if(m.service==="enable")throw Error("Device refused enable");
   if(m.service==="list")return {response:{rules:[],protocol:"iot"}};
   return {response:{id:"example"}};
 }}});
@@ -31,4 +32,7 @@ await panel.write(devices[1],"create",{time:"18:00",enabled:false});
 assert.ok(calls.some(c=>c.service==="create"&&c.service_data.outlet===2&&c.service_data.enabled===false));
 assert.equal(panel.busy.size,0);
 assert.ok(panel.message.includes("Schedule saved"));
+await panel.write(devices[0],"enable",{rule_id:"example"});
+assert.equal(panel.writeErrors.get("p1:"),"Device refused enable");
+assert.ok(panel.deviceCard(devices[0]).includes("Schedule change failed: Device refused enable"));
 console.log("Frontend logic passed: legacy/SMART formatting, dates, solar, discovery, outlet targeting, failed reads, writes.");

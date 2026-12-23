@@ -98,7 +98,7 @@ pre {max-height:260px;overflow:auto;white-space:pre-wrap;word-break:break-all;}
 `;
 class KasaSchedulesPanel extends HTMLElement {
   constructor() {
-    super(); this.attachShadow({mode:"open"}); this.devices=[]; this.data=new Map();
+    super(); this.attachShadow({mode:"open"}); this.devices=[]; this.data=new Map(); this.writeErrors=new Map();
     this.search=""; this.filter="all"; this.collapsed=new Set(); this.busy=new Set(); this.loading=false; this.message=""; this.error=""; this.ready=false;
     this.shadowRoot.addEventListener("click", e=>this.click(e));
     this.shadowRoot.addEventListener("input", e=>this.input(e));
@@ -126,7 +126,7 @@ class KasaSchedulesPanel extends HTMLElement {
   async refreshAll(){
     if(this.loading || this.busy.size)return;
     const gen=this.generation=(this.generation||0)+1;
-    this.loading=true;this.error="";this.message="";this.render();
+    this.loading=true;this.error="";this.message="";this.writeErrors.clear();this.render();
     try{
       const result=await this.rpc("list_devices");
       if(gen!==this.generation)return;
@@ -184,9 +184,9 @@ class KasaSchedulesPanel extends HTMLElement {
   }
   async write(d,action,fields) {
     const id=this.id(d);if(this.busy.has(id)||this.loading)return;
-    this.busy.add(id);this.message="";this.error="";this.render();
+    this.busy.add(id);this.message="";this.error="";this.writeErrors.delete(id);this.render();
     try{await this.rpc(action,{...this.target(d),...fields});this.message=(action==="delete"?"Schedule deleted":action==="set_scheduler"?"Scheduler enabled":"Schedule saved")+" on "+this.deviceName(d)+".";await this.readDevice(d);}
-    catch(e){this.error=this.errorText(e);await this.readDevice(d);}
+    catch(e){this.writeErrors.set(id, this.errorText(e));await this.readDevice(d);}
     finally{this.busy.delete(id);this.render();}
   }
   openEditor(d,rule){
@@ -253,17 +253,17 @@ class KasaSchedulesPanel extends HTMLElement {
   renderList(){
     const root=this.shadowRoot, stats=root.querySelector("#stats"), notices=root.querySelector("#notices"), container=root.querySelector("#devices");if(!container)return;
     const states=this.devices.map(d=>this.data.get(this.id(d))||{});
-    const allRules=states.flatMap(s=>s.rules||[]);const errors=states.filter(s=>s.error).length;
+    const allRules=states.flatMap(s=>s.rules||[]);const errors=this.devices.filter(d=>this.data.get(this.id(d))?.error||this.writeErrors.has(this.id(d))).length;
     stats.innerHTML=`<div class="stats">${[["Devices",this.devices.length],["Stored rules",allRules.length],["Enabled rules",allRules.filter(r=>enabled(r.enable)).length],["Needs attention",errors+states.filter(s=>s.scheduler_enabled===0||s.scheduler_enabled===false).length]].map(([l,v])=>`<div class="stat"><span class="muted">${l}</span><strong>${v}</strong></div>`).join("")}</div>`;
     notices.innerHTML=(this.error?`<div class="notice bad" role="alert">${esc(this.error)}</div>`:"")+(this.message?`<div class="notice" role="status">${esc(this.message)}</div>`:"");
     const needle=this.search.trim().toLowerCase();
-    const items=this.devices.filter(d=>{const s=this.data.get(this.id(d))||{};return (!needle||(this.deviceName(d)+" "+d.model+" "+d.host).toLowerCase().includes(needle)) && (this.filter==="all"||(this.filter==="scheduled"&&s.rules?.length>0)||(this.filter==="empty"&&s.rules?.length===0)||(this.filter==="error"&&(s.error||s.scheduler_enabled===0||s.scheduler_enabled===false)));});
+    const items=this.devices.filter(d=>{const s=this.data.get(this.id(d))||{};return (!needle||(this.deviceName(d)+" "+d.model+" "+d.host).toLowerCase().includes(needle)) && (this.filter==="all"||(this.filter==="scheduled"&&s.rules?.length>0)||(this.filter==="empty"&&s.rules?.length===0)||(this.filter==="error"&&(this.writeErrors.has(this.id(d))||s.error||s.scheduler_enabled===0||s.scheduler_enabled===false)));});
     container.innerHTML=items.map(d=>this.deviceCard(d)).join("")||`<div class="notice">${this.loading?"Discovering devices and reading schedules…":this.devices.length?"No devices match this filter.":"No supported switches or outlets found. Add them to TP-Link Smart Home first, then refresh."}</div>`;
   }
   deviceCard(d){
     const id=this.id(d), s=this.data.get(id)||{}, locked=this.loading||this.busy.has(id)||s.loading, collapsed=this.collapsed.has(id);
-    const failed=!!s.error, hasRules=Array.isArray(s.rules), schedulerOff=s.scheduler_enabled===0||s.scheduler_enabled===false;
-    const status=s.loading?"Reading…":failed?"Unavailable":hasRules?s.rules.length+" rule"+(s.rules.length===1?"":"s"):"Not loaded";
+    const writeError=this.writeErrors.get(id), failed=!!s.error, hasRules=Array.isArray(s.rules), schedulerOff=s.scheduler_enabled===0||s.scheduler_enabled===false;
+    const status=s.loading?"Reading…":failed?"Unavailable":writeError?"Write failed":hasRules?s.rules.length+" rule"+(s.rules.length===1?"":"s"):"Not loaded";
     const btn=(action,label,opts="")=>`<button data-action="${action}" data-device="${esc(id)}" ${opts}>${label}</button>`;
     let content="";
     if(s.loading)content='<div class="empty">Reading native schedules…</div>';
@@ -274,7 +274,8 @@ class KasaSchedulesPanel extends HTMLElement {
       else content+=s.rules.map(r=>this.ruleRow(d,r,locked)).join("");
       content+=`<details><summary>Raw device rules${s.max_rules?" · Capacity "+esc(s.max_rules):""}</summary><pre>${esc(JSON.stringify(s.rules,null,2))}</pre></details>`;
     }else content='<div class="empty">Refresh to read this device.</div>';
-    return `<article class="device"><div class="device-head"><div class="device-title"><div class="device-icon"><ha-icon icon="${d.kind==="wallswitch"||d.kind==="dimmer"?"mdi:light-switch":"mdi:power-socket-us"}"></ha-icon></div><div><h3>${esc(this.deviceName(d))}</h3><div class="muted">${esc(d.model)}${d.host?" · "+esc(d.host):""}${d.outlet!=null?" · Outlet "+esc(d.outlet):""}</div></div></div><div class="device-controls"><span class="status ${failed?"bad":schedulerOff?"warn":hasRules?"good":""}">${esc(status)}</span>${btn("refresh","Refresh",locked?"disabled":"")}${btn("create","+ Add schedule",locked||failed||!hasRules?'disabled':'class="primary"')}${btn("collapse",collapsed?"Show":"Hide",'aria-expanded="'+!collapsed+'"')}</div></div>${collapsed?"":'<div class="content">'+content+'</div>'}</article>`;
+    if(writeError)content=`<div class="notice bad" role="alert">Schedule change failed: ${esc(writeError)}</div>`+content;
+    return `<article class="device"><div class="device-head"><div class="device-title"><div class="device-icon"><ha-icon icon="${d.kind==="wallswitch"||d.kind==="dimmer"?"mdi:light-switch":"mdi:power-socket-us"}"></ha-icon></div><div><h3>${esc(this.deviceName(d))}</h3><div class="muted">${esc(d.model)}${d.host?" · "+esc(d.host):""}${d.outlet!=null?" · Outlet "+esc(d.outlet):""}</div></div></div><div class="device-controls"><span class="status ${failed||writeError?"bad":schedulerOff?"warn":hasRules?"good":""}">${esc(status)}</span>${btn("refresh","Refresh",locked?"disabled":"")}${btn("create","+ Add schedule",locked||failed||!hasRules?'disabled':'class="primary"')}${btn("collapse",collapsed?"Show":"Hide",'aria-expanded="'+!collapsed+'"')}</div></div>${collapsed?"":'<div class="content">'+content+'</div>'}</article>`;
   }
   ruleRow(d,r,locked){
     const v=ruleView(r), id=this.id(d);

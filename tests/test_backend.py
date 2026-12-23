@@ -3,6 +3,7 @@ import sys
 from pathlib import Path
 from types import ModuleType
 import unittest
+from unittest.mock import AsyncMock, patch
 
 package = ModuleType("kasa_schedule")
 package.__path__ = [str(Path(__file__).resolve().parents[1] / "custom_components/kasa_schedule")]
@@ -95,6 +96,56 @@ class TestBackend(unittest.IsolatedAsyncioTestCase):
         b = Backend(FakeDevice(False).rpc)
         with self.assertRaises(ScheduleError):
             b.verify({"enable":1,"smin":1},{"enable":1,"smin":2})
+
+    async def test_legacy_edit_completes_missing_fields(self):
+        fake = FakeDevice(False)
+        fake.rules = [{"id":"existing","enable":0,"repeat":1,"wday":[0,0,0,0,0,1,0],
+                       "stime_opt":0,"smin":960,"sact":1,"name":"Friday"}]
+        original = fake.rpc
+        async def strict_rpc(method, data):
+            if method == "edit_rule":
+                for key in ("force", "year", "month", "day", "latitude", "longitude",
+                            "etime_opt", "emin", "eact"):
+                    self.assertIn(key, data)
+            return await original(method, data)
+        rule = (await Backend(strict_rpc).execute("enable", {"rule_id":"existing"}))["rule"]
+        self.assertEqual(rule["enable"], 1)
+        self.assertEqual(rule["smin"], 960)
+        self.assertEqual(rule["wday"], [0,0,0,0,0,1,0])
+
+    async def test_delayed_commit_reads_without_rewriting(self):
+        fake = FakeDevice(False)
+        fake.rules = [{"id":"x","enable":0,"repeat":1,"stime_opt":0,"smin":100,"sact":1}]
+        pending = None
+        edits = 0
+        reads = 0
+        async def rpc(method, data):
+            nonlocal pending, edits, reads
+            if method == "edit_rule":
+                edits += 1
+                pending = data
+                return {}
+            if method == "get_rules" and pending is not None:
+                reads += 1
+                if reads == 2:
+                    fake.rules = [pending]
+            return await fake.rpc(method, data)
+        with patch("kasa_schedule.backend.asyncio.sleep", new=AsyncMock()):
+            self.assertEqual((await Backend(rpc).execute("enable", {"rule_id":"x"}))["rule"]["enable"], 1)
+        self.assertEqual(edits, 1)
+        self.assertEqual(reads, 2)
+
+    async def test_silent_write_failure(self):
+        fake = FakeDevice(False)
+        fake.rules = [{"id":"x","enable":0}]
+        async def rpc(method, data):
+            if method == "edit_rule":
+                return {}
+            return await fake.rpc(method, data)
+        with patch("kasa_schedule.backend.asyncio.sleep", new=AsyncMock()):
+            with self.assertRaisesRegex(ScheduleError, "Rule enable state remained 0; requested 1"):
+                await Backend(rpc).execute("enable", {"rule_id":"x"})
+        self.assertEqual(fake.rules[0]["enable"], 0)
 
     async def test_preserve_other_fields(self):
         fake = FakeDevice(True)

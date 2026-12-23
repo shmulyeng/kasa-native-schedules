@@ -9,7 +9,7 @@ from .const import DOMAIN
 
 PANEL_PATH = "kasa-schedules"
 STATIC_PATH = "/kasa_schedule_assets/panel.js"
-PANEL_VERSION = "0.2.0"
+PANEL_VERSION = "0.2.1"
 
 
 async def async_register(hass: HomeAssistant) -> None:

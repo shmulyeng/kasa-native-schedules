@@ -1,5 +1,5 @@
 # Kasa Native Schedules for Home Assistant
-Version 0.2.0 — beta with Home Assistant sidebar panel
+Version 0.2.1 — beta with Home Assistant sidebar panel and rule-write fixes
 
 Manage schedules stored inside TP-Link Kasa switches and outlets. This is a companion integration to the built-in **TP-Link Smart Home** integration, not a replacement. It uses that integration's already authenticated python-kasa device connection (including newer encrypted connections when supported by the installed Home Assistant version). No additional cloud account or credentials are collected.
 
@@ -151,6 +151,13 @@ The integration is designed for switch, dimmer, and socket device classes suppor
 The built-in integration's runtime_data and python-kasa query interface are not stable public extension APIs; a Home Assistant update can require an integration update.
 
 ### Reliability and troubleshooting
+
+In v0.2.1, legacy edits supply neutral missing write fields, and edit operations verify
+the stored rule with bounded read-only retries. A failed write is shown on the device
+card, including any firmware rejection or a mismatched enable state. No failed write
+is automatically repeated, and the global scheduler is never enabled implicitly.
+If a rule stays disabled, share the exact device-card error, model, firmware version,
+and the affected rule from **Raw device rules** (redact identifying details).
 Schedules are stored on the device. Home Assistant need not be running when the device executes them. Check the device clock, timezone and daylight saving handling. Following loss of electrical power, TP-Link devices may need network time synchronization before schedules function again. Device capacity is typically up to 32 schedules and can be lower on older firmware.
 
 Write actions read the rules before and after writing; they do not overwrite the entire schedule list. If a request times out or read-back returns an error, list schedules before retrying: the device may have already committed the write. No automatic retry is performed by this integration; the underlying library may retry some legacy requests. Keep a record of existing rules first and test with a non-critical light. Do not expose unauthenticated legacy device ports to the internet.

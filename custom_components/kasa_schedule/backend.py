@@ -1,4 +1,5 @@
 """Native schedule adapters. Never emulate schedules on the HA server."""
+import asyncio
 from copy import deepcopy
 from datetime import date, time
 from .const import DAYS
@@ -76,6 +77,22 @@ class Backend:
                             stime_opt=0, smin=0, sact=0, etime_opt=-1,
                             emin=0, eact=-1, month=0, day=0, year=0,
                             latitude=0, longitude=0, force=0)
+        if old and not self.smart:
+            # IoT firmware can omit write-only fields from get_rules.
+            # Use the documented neutral values without altering existing timing.
+            rule.setdefault("force", 0)
+            if rule.get("repeat") == 1:
+                for key in ("year", "month", "day"):
+                    rule.setdefault(key, 0)
+            if rule.get("stime_opt") == 0 and rule.get("etime_opt", -1) in (-1, 0):
+                rule.setdefault("latitude", 0)
+                rule.setdefault("longitude", 0)
+                rule.setdefault("soffset", 0)
+                rule.setdefault("eoffset", 0)
+            if rule.get("etime_opt", -1) == -1:
+                rule.setdefault("etime_opt", -1)
+                rule.setdefault("emin", 0)
+                rule.setdefault("eact", -1)
         if "enabled" in data:
             rule["enable"] = data["enabled"] if self.smart else int(data["enabled"])
         if "name" in data:
@@ -172,15 +189,31 @@ class Backend:
             data = {"enabled": action == "enable"}
         rule = self.build(data, old)
         await self.rpc("edit_schedule_rule" if self.smart else "edit_rule", rule)
-        saved = find_rule((await self.list())["rules"], rule_id)
-        self.verify(saved, rule)
-        return {"id": rule_id, "rule": saved}
+        # Some devices acknowledge edit_rule before the rule is committed.
+        # Retry reads only, never the mutation.
+        for delay in (0, 0.3, 0.7, 1.5):
+            if delay:
+                await asyncio.sleep(delay)
+            try:
+                saved = find_rule((await self.list())["rules"], rule_id)
+                self.verify(saved, rule)
+            except ScheduleError as exc:
+                last_error = exc
+            else:
+                return {"id": rule_id, "rule": saved}
+        raise ScheduleError(f"Device did not confirm {action}: {last_error}")
 
     def verify(self, actual, expected):
         # Compare requested scheduling semantics, not firmware-added metadata.
         keys = ("enable", "mode", "s_type", "s_min", "week_day", "year", "month", "day", "s_action") if self.smart else ("enable", "repeat", "wday", "stime_opt", "smin", "sact", "year", "month", "day")
         for key in keys:
-            if key in expected and ((key not in actual and (key not in ("year", "month", "day") or expected[key] != 0)) or (key in actual and expected[key] != actual[key])):
+            if key not in expected:
+                continue
+            if key == "enable" and key in actual:
+                if _bool(expected[key]) != _bool(actual[key]):
+                    raise ScheduleError(f"Rule enable state remained {actual[key]!r}; requested {expected[key]!r}")
+                continue
+            if ((key not in actual and (key not in ("year", "month", "day") or expected[key] != 0)) or (key in actual and expected[key] != actual[key])):
                 raise ScheduleError(f"Read-back differs for {key}; check stored rule before retrying")
         for state_key, on_key in (("desired_states", "on"), ("s_light", "on_off")):
             if state_key in expected:
