@@ -1,4 +1,6 @@
 /* Kasa Native Schedules — no external JS or CSS dependencies. */
+const PANEL_VERSION = "0.4.2";
+const PANEL_ELEMENT = "kasa-schedules-panel-v"+PANEL_VERSION.replaceAll(".","-");
 const DAYS = ["sun","mon","tue","wed","thu","fri","sat"];
 const LABELS = ["S","M","T","W","T","F","S"];
 const FULL_DAYS = ["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
@@ -57,6 +59,7 @@ const styles = `
 [hidden]{display:none!important;}
 .header { position:sticky; top:0; z-index:5; display:flex; align-items:center; gap:14px; padding:12px 22px; background:var(--app-header-background-color,var(--card-background-color,#fff)); color:var(--app-header-text-color,var(--primary-text-color,#18202a)); border-bottom:1px solid var(--divider-color,#e5e7eb); min-height:64px; }
 .header h1 { font-size:21px; font-weight:600; margin:0; flex:1; }
+.panel-version {display:block;font-size:11px;line-height:1.1;font-weight:400;opacity:.7;margin-top:3px;}
 main {max-width:1440px;margin:auto;padding:24px 24px 56px;}
 .top {display:flex;align-items:end;justify-content:space-between;gap:18px;margin-bottom:20px;flex-wrap:wrap;}
 h2 {font-size:26px;line-height:1.15;margin:0 0 7px;font-weight:650;letter-spacing:-.035em;}
@@ -372,7 +375,7 @@ class KasaSchedulesPanel extends HTMLElement {
   render(){
     // Build the shell once: search, focus and open editors survive reads.
     if(!this.shadowRoot.querySelector("#devices")){
-      this.shadowRoot.innerHTML=`<style>${styles}</style><header class="header"><ha-menu-button></ha-menu-button><h1>Kasa Schedules</h1><button class="primary" data-action="refresh-all">Refresh all</button></header>
+      this.shadowRoot.innerHTML=`<style>${styles}</style><header class="header"><ha-menu-button></ha-menu-button><h1>Kasa Schedules <span class="panel-version">v${PANEL_VERSION}</span></h1><button class="primary" data-action="refresh-all">Refresh all</button></header>
         <main><div class="top"><div><h2>Device schedules</h2><div class="muted">Rules are stored and executed directly on your Kasa devices.</div></div><div id="refresh-status" class="refresh-status" role="status"></div></div>
         <div id="stats"></div><div id="notices"></div>
         <div class="toolbar"><input type="search" id="search" aria-label="Search devices, rooms or floors" placeholder="Search devices, rooms or floors" value="${esc(this.search)}"><select id="filter" aria-label="Filter devices"><option value="all">All devices</option><option value="scheduled">With schedules</option><option value="empty">No schedules</option><option value="error">Needs attention</option></select></div>
@@ -454,5 +457,5 @@ class KasaSchedulesPanel extends HTMLElement {
 
   }
 }
-if (!customElements.get("kasa-schedules-panel")) customElements.define("kasa-schedules-panel", KasaSchedulesPanel);
+if (!customElements.get(PANEL_ELEMENT)) customElements.define(PANEL_ELEMENT, KasaSchedulesPanel);
 export { ruleView, groupDevices, KasaSchedulesPanel };

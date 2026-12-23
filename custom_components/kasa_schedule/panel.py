@@ -8,8 +8,9 @@ from homeassistant.core import HomeAssistant
 from .const import DOMAIN
 
 PANEL_PATH = "kasa-schedules"
-STATIC_PATH = "/kasa_schedule_assets/panel.js"
-PANEL_VERSION = "0.4.1"
+PANEL_VERSION = "0.4.2"
+PANEL_ELEMENT = f"kasa-schedules-panel-v{PANEL_VERSION.replace('.', '-')}"
+STATIC_PATH = f"/kasa_schedule_assets/{PANEL_VERSION}/panel.js"
 
 
 async def async_register(hass: HomeAssistant) -> None:
@@ -24,11 +25,11 @@ async def async_register(hass: HomeAssistant) -> None:
         state["static_registered"] = True
     await panel_custom.async_register_panel(
         hass,
-        webcomponent_name="kasa-schedules-panel",
+        webcomponent_name=PANEL_ELEMENT,
         frontend_url_path=PANEL_PATH,
         sidebar_title="Kasa Schedules",
         sidebar_icon="mdi:calendar-clock",
-        module_url=f"{STATIC_PATH}?v={PANEL_VERSION}",
+        module_url=STATIC_PATH,
         require_admin=True,
         embed_iframe=False,
     )

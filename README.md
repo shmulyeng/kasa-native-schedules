@@ -1,5 +1,5 @@
 # Kasa Native Schedules for Home Assistant
-Version 0.4.1 — grouped schedules, full-width weekdays, cached background refresh
+Version 0.4.2 — grouped schedules, full-width weekdays, cached background refresh
 
 Manage schedules stored inside TP-Link Kasa switches and outlets. This is a companion integration to the built-in **TP-Link Smart Home** integration, not a replacement. It uses that integration's already authenticated python-kasa device connection (including newer encrypted connections when supported by the installed Home Assistant version). No additional cloud account or credentials are collected.
 
@@ -22,7 +22,7 @@ No schedule is automatically created, enabled, or changed upon installation.
 
 ## Kasa Schedules sidebar
 
-After installation or an update, restart Home Assistant if prompted. Open **Kasa Schedules** in the left sidebar (administrators only). The panel displays switches and individual outlets discovered by the loaded TP-Link Smart Home integration. It reads their schedules directly, with up to four simultaneous reads and per-device error handling.
+After installation or an update, restart Home Assistant Core and fully reload the frontend. The panel header shows its loaded version; v0.4.2 uses a versioned JavaScript URL and component name to avoid reusing an older component in an open browser session. If the version is missing or outdated, close and reopen the Companion app or test in a private browser tab. Open **Kasa Schedules** in the left sidebar (administrators only). The panel displays switches and individual outlets discovered by the loaded TP-Link Smart Home integration. It reads their schedules directly, with up to four simultaneous reads and per-device error handling.
 
 - Devices grouped by Home Assistant floors and areas (rooms), ordered by floor level and room name. An outlet inherits its parent’s room if it has no own assignment; an unambiguous entity-level area can also be used. Unassigned devices have their own group.
 - Search by device name, model, IP, room or floor, and filter devices by schedule status.
