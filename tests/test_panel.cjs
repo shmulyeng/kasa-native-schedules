@@ -19,7 +19,7 @@ const {chromium} = require("playwright");
       const smart={id:"night",enable:true,mode:"repeat",week_day:127,s_type:"normal",s_min:1380,desired_states:{on:false}};
       const rules={a:[friday], b:[smart], c:[]};
       const devices=[
-        {device_id:"a",native_id:"a1",kind:"wallswitch",alias:"Main Shul",model:"HS200",host:"192.168.1.100",schedulable:true,floor_id:"first",floor_name:"First Floor",floor_level:1,area_id:"main",area_name:"Main Room"},
+        {device_id:"a",native_id:"a1",kind:"wallswitch",alias:"Master",model:"HS200",host:"192.168.1.100",schedulable:true,floor_id:"first",floor_name:"First Floor",floor_level:1,area_id:"main",area_name:"Main Room"},
         {device_id:"b",native_id:"b1",outlet:2,kind:"plug",alias:"Lobby",parent_alias:"Power Strip",model:"HS300",host:"192.168.1.102",schedulable:true},
         {device_id:"c",native_id:"c1",kind:"plug",alias:"Office",model:"KP115",host:"192.168.1.103",schedulable:true},
         {device_id:"x",native_id:"x1",kind:"camera",alias:"Camera",schedulable:false},
@@ -52,7 +52,7 @@ const {chromium} = require("playwright");
     await page.getByRole("searchbox").fill("main");
     assert.equal(await page.locator("article.device").count(),1);
     await page.getByRole("searchbox").fill("");
-    const main=page.locator("article.device").filter({hasText:"Main Shul"});
+    const main=page.locator("article.device").filter({hasText:"Master"});
     await main.getByRole("button",{name:"+ Add schedule",exact:true}).click();
     await page.getByLabel("Name (optional)").fill("New rule");
     await page.locator('input[name=time]').fill("19:00");
@@ -84,7 +84,7 @@ const {chromium} = require("playwright");
     await page.getByText("Friday Lights",{exact:true}).waitFor();
     assert.equal(await page.getByText("Showing cached schedules · Refreshing in background",{exact:true}).count(),1);
     assert.equal(await page.getByRole("button",{name:"Disable",exact:true}).first().isEnabled(),true);
-    await page.locator("article.device").filter({hasText:"Main Shul"}).getByRole("button",{name:"Edit",exact:true}).click();
+    await page.locator("article.device").filter({hasText:"Master"}).getByRole("button",{name:"Edit",exact:true}).click();
     await page.getByRole("button",{name:"Cancel",exact:true}).click();
     await page.setViewportSize({width:390,height:844});
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);
