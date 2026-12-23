@@ -1,5 +1,5 @@
 /* Kasa Native Schedules — no external JS or CSS dependencies. */
-const PANEL_VERSION = "0.4.3";
+const PANEL_VERSION = "0.4.4";
 const PANEL_ELEMENT = "kasa-schedules-panel-v"+PANEL_VERSION.replaceAll(".","-");
 const DAYS = ["sun","mon","tue","wed","thu","fri","sat"];
 const LABELS = ["S","M","T","W","T","F","S"];
@@ -153,7 +153,7 @@ pre {max-height:260px;overflow:auto;white-space:pre-wrap;word-break:break-all;}
 class KasaSchedulesPanel extends HTMLElement {
   constructor() {
     super(); this.attachShadow({mode:"open"}); this.devices=[]; this.data=new Map(); this.writeErrors=new Map();
-    this.search=""; this.filter="all"; this.collapsed=new Set(); this.busy=new Set(); this.readVersions=new Map(); this.generation=0; this.cacheKey=null; this.loading=false; this.message=""; this.error=""; this.ready=false;
+    this.search=""; this.filter="all"; this.collapsed=new Set(); this.busy=new Set(); this.readVersions=new Map(); this.generation=0; this.cacheKey=null; this.loading=false; this.message=""; this.error=""; this.discoveryErrors=[]; this.ready=false;
     this.shadowRoot.addEventListener("click", e=>this.click(e));
     this.shadowRoot.addEventListener("input", e=>this.input(e));
     this.shadowRoot.addEventListener("change", e=>this.change(e));
@@ -164,7 +164,7 @@ class KasaSchedulesPanel extends HTMLElement {
     if(key!==this.cacheKey){
       this.generation++;this.cacheKey=key;this.ready=false;this.loading=false;
       this.devices=[];this.data=new Map();this.readVersions=new Map();this.busy=new Set();this.writeErrors=new Map();
-      this.error="";this.message="";this.lastRefresh=0;this.search="";this.filter="all";this.collapsed.clear();
+      this.error="";this.discoveryErrors=[];this.message="";this.lastRefresh=0;this.search="";this.filter="all";this.collapsed.clear();
       this.shadowRoot.querySelector("dialog")?.close();
       const search=this.shadowRoot.querySelector("#search"), filter=this.shadowRoot.querySelector("#filter");
       if(search)search.value="";if(filter)filter.value="all";
@@ -220,6 +220,7 @@ class KasaSchedulesPanel extends HTMLElement {
       const result=await this.rpc("list_devices");
       if(gen!==this.generation)return;
       if(!Array.isArray(result.devices))throw new Error("Unexpected device list");
+      this.discoveryErrors=Array.isArray(result.discovery_errors)?result.discovery_errors:[];
       const discovered=result.devices.filter(d=>d.schedulable ?? (d.kind==null && d.device_id));
       if(!discovered.length&&this.devices.some(d=>Array.isArray(this.data.get(this.id(d))?.rules))){
         this.error="No devices are currently discoverable. Showing last known schedules until TP-Link reconnects.";
@@ -228,7 +229,12 @@ class KasaSchedulesPanel extends HTMLElement {
       }
       // Retain any cached cards until discovery completes. Never remove a card mid-write.
       const ids=new Set(discovered.map(d=>this.id(d)));
-      const retained=this.devices.filter(d=>!ids.has(this.id(d))&&this.busy.has(this.id(d)));
+      const retained=this.devices.filter(d=>!ids.has(this.id(d))&&(this.busy.has(this.id(d))||
+        (this.discoveryErrors.length&&Array.isArray(this.data.get(this.id(d))?.rules))));
+      for(const d of retained){
+        const id=this.id(d), state=this.data.get(id);
+        if(!this.busy.has(id)&&state)this.data.set(id,{...state,cached:true,error:"Device missing from partial discovery; showing last known schedules."});
+      }
       this.devices=[...discovered,...retained].sort((a,b)=>this.deviceName(a).localeCompare(this.deviceName(b)));
       for(const id of this.data.keys())if(!this.devices.some(d=>this.id(d)===id)){this.nextRead(id);this.data.delete(id);this.writeErrors.delete(id);}
       this.render();
@@ -400,8 +406,8 @@ class KasaSchedulesPanel extends HTMLElement {
     const root=this.shadowRoot, stats=root.querySelector("#stats"), notices=root.querySelector("#notices"), container=root.querySelector("#devices");if(!container)return;
     const states=this.devices.map(d=>this.data.get(this.id(d))||{});
     const allRules=states.flatMap(s=>s.rules||[]);const errors=this.devices.filter(d=>this.data.get(this.id(d))?.error||this.writeErrors.has(this.id(d))).length;
-    stats.innerHTML=`<div class="stats">${[["Devices",this.devices.length],["Stored rules",allRules.length],["Enabled rules",allRules.filter(r=>enabled(r.enable)).length],["Needs attention",errors+states.filter(s=>s.scheduler_enabled===0||s.scheduler_enabled===false).length]].map(([l,v])=>`<div class="stat"><span class="muted">${l}</span><strong>${v}</strong></div>`).join("")}</div>`;
-    notices.innerHTML=(this.error?`<div class="notice bad" role="alert">${esc(this.error)}</div>`:"")+(this.message?`<div class="notice" role="status">${esc(this.message)}</div>`:"");
+    stats.innerHTML=`<div class="stats">${[["Devices",this.devices.length],["Stored rules",allRules.length],["Enabled rules",allRules.filter(r=>enabled(r.enable)).length],["Needs attention",errors+(this.discoveryErrors?.length||0)+states.filter(s=>s.scheduler_enabled===0||s.scheduler_enabled===false).length]].map(([l,v])=>`<div class="stat"><span class="muted">${l}</span><strong>${v}</strong></div>`).join("")}</div>`;
+    notices.innerHTML=(this.error?`<div class="notice bad" role="alert">${esc(this.error)}</div>`:"")+(this.discoveryErrors?.length?`<div class="notice" role="status"><strong>${this.discoveryErrors.length} device discovery issue(s).</strong> Other devices remain available. <details><summary>Details</summary>${this.discoveryErrors.map(e=>`<div>${esc(e.device)}: ${esc(e.error)}</div>`).join("")}</details></div>`:"")+(this.message?`<div class="notice" role="status">${esc(this.message)}</div>`:"");
     const needle=this.search.trim().toLowerCase();
     const items=this.devices.filter(d=>{const s=this.data.get(this.id(d))||{};return (!needle||(this.deviceName(d)+" "+d.model+" "+d.host+" "+(d.floor_name||"")+" "+(d.area_name||"")).toLowerCase().includes(needle)) && (this.filter==="all"||(this.filter==="scheduled"&&s.rules?.length>0)||(this.filter==="empty"&&s.rules?.length===0)||(this.filter==="error"&&(this.writeErrors.has(this.id(d))||s.error||s.scheduler_enabled===0||s.scheduler_enabled===false)));});
     const existing=new Map([...container.children].filter(el=>el.dataset.card!==undefined).map(el=>[el.dataset.card,el]));
@@ -434,7 +440,7 @@ class KasaSchedulesPanel extends HTMLElement {
       cursor=el.nextElementSibling;
     }
     for(const el of existing.values())el.remove();
-    if(!items.length)container.innerHTML=`<div class="notice">${this.loading&&!this.devices.length?"Discovering devices and reading schedules…":this.devices.length?"No devices match this filter.":"No supported switches or outlets found. Add them to TP-Link Smart Home first, then refresh."}</div>`;
+    if(!items.length)container.innerHTML=`<div class="notice">${this.loading&&!this.devices.length?"Discovering devices and reading schedules…":this.devices.length?"No devices match this filter.":this.error||this.discoveryErrors?.length?"Device discovery is incomplete. Try Refresh all.":"No supported switches or outlets found. Add them to TP-Link Smart Home first, then refresh."}</div>`;
   }
   deviceCard(d){
     const id=this.id(d), s=this.data.get(id)||{}, locked=this.busy.has(id), collapsed=this.collapsed.has(id);

@@ -1,5 +1,5 @@
 # Kasa Native Schedules for Home Assistant
-Version 0.4.3 — correct Instant fade encoding for HS220-style native dimmers
+Version 0.4.4 — resilient device discovery, including remote sessions
 
 Manage schedules stored inside TP-Link Kasa switches and outlets. This is a companion integration to the built-in **TP-Link Smart Home** integration, not a replacement. It uses that integration's already authenticated python-kasa device connection (including newer encrypted connections when supported by the installed Home Assistant version). No additional cloud account or credentials are collected.
 
@@ -216,3 +216,7 @@ The included Python tests simulate both protocols, CRUD, pagination, date valida
 - https://github.com/softScheck/tplink-smartplug/blob/master/tplink-smarthome-commands.txt
 - https://pkg.go.dev/github.com/cB-Sigma/tplink
 - https://www.tp-link.com/us/support/faq/2463/
+
+### Discovery errors and remote access
+
+Remote access uses Home Assistant’s authenticated WebSocket connection, including Nabu Casa; switches are contacted only by the HA server. A failed TP-Link device query can make device metadata unavailable. v0.4.4 isolates those errors, keeps healthy devices visible, and reports partial discovery issues in the panel. Existing cached schedules are retained on partial discovery. For details, enable debug logging for the custom integration.

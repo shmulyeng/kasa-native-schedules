@@ -13,6 +13,7 @@ from homeassistant.helpers import (area_registry as ar, config_validation as cv,
 
 from .backend import Backend, ScheduleError
 from .const import DAYS, DOMAIN
+from .discovery import discover_devices
 
 _LOGGER = logging.getLogger(__name__)
 SCHEDULABLE_KINDS = {"plug", "wallswitch", "dimmer", "switch", "outlet", "fan"}
@@ -61,7 +62,12 @@ def resolve(hass, device_id, outlet=None):
         if entry.entry_id not in record.config_entries:
             continue
         for device in (parent, *parent.children):
-            if str(device.device_id) in ids:
+            try:
+                native_id = str(device.device_id)
+            except Exception:
+                _LOGGER.debug("Cannot identify TP-Link device during schedule resolution", exc_info=True)
+                continue
+            if native_id in ids:
                 matches.append((parent, device))
     if outlet is not None:
         parents = {str(parent.device_id): parent for parent, _ in matches}
@@ -154,31 +160,13 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
         data = dict(call.data)
         try:
             if action == "list_devices":
-                result = {"devices": []}
                 registry = dr.async_get(hass)
                 areas, floors, entities = ar.async_get(hass), fr.async_get(hass), er.async_get(hass)
-                for entry, parent in roots(hass):
-                    parent_record = registry.async_get_device(identifiers={("tplink", str(parent.device_id))})
-                    for device in (parent, *parent.children):
-                        record = registry.async_get_device(identifiers={("tplink", str(device.device_id))})
-                        kind = device.device_type.name.lower()
-                        outlet = next((i+1 for i,d in enumerate(parent.children)
-                                       if d.device_id == device.device_id), None)
-                        # Some multi-channel switches share one HA registry entry.
-                        if record is None and outlet is not None:
-                            record = parent_record
-                        result["devices"].append({
-                            "device_id": record.id if record else None,
-                            "alias": device.alias, "model": device.model,
-                            "host": device.host, "native_id": str(device.device_id),
-                            "outlet": outlet,
-                            "parent_alias": parent.alias if outlet is not None else None,
-                            "kind": kind,
-                            "schedulable": kind in SCHEDULABLE_KINDS and not device.children,
-                            "available": bool(getattr(device, "is_available", True)),
-                            **device_location(record, parent_record, areas, floors, entities),
-                        })
-                return result
+                return discover_devices(
+                    roots(hass), registry,
+                    lambda record, parent: device_location(record, parent, areas, floors, entities),
+                    SCHEDULABLE_KINDS,
+                )
             parent, device = resolve(hass, data.pop("device_id"), data.pop("outlet", None))
             if action == "create" and "days" not in data and "date" not in data:
                 data["days"] = list(DAYS)
@@ -195,11 +183,11 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
         except ScheduleError as exc:
             raise ServiceValidationError(str(exc)) from exc
         except Exception as exc:
-            _LOGGER.debug("Native Kasa schedule operation failed (%s)", type(exc).__name__)
-            raise HomeAssistantError(
-                f"Native schedule {action} failed ({type(exc).__name__}): {exc}. "
-                "For writes, list schedules before retrying; the device may already have accepted the change."
-            ) from exc
+            _LOGGER.debug("Native Kasa schedule operation failed (%s)", type(exc).__name__, exc_info=True)
+            message = f"Native schedule {action} failed ({type(exc).__name__}): {exc}."
+            if action not in {"list", "list_devices", "next"}:
+                message += " For writes, list schedules before retrying; the device may already have accepted the change."
+            raise HomeAssistantError(message) from exc
 
     for action, schema in SCHEMAS.items():
         hass.services.async_register(
