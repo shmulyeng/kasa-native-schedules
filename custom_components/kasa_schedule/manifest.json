@@ -1,7 +1,7 @@
 {
   "domain": "kasa_schedule",
   "name": "Kasa Native Schedules",
-  "version": "0.4.4",
+  "version": "0.4.5",
   "config_flow": true,
   "dependencies": [
     "frontend",
@@ -11,10 +11,16 @@
   ],
   "iot_class": "local_polling",
   "integration_type": "service",
-  "requirements": [],
+  "requirements": [
+    "hdate[astral]==1.2.2"
+  ],
   "codeowners": [
     "@shmulyeng"
   ],
   "documentation": "https://github.com/shmulyeng/kasa-native-schedules",
-  "issue_tracker": "https://github.com/shmulyeng/kasa-native-schedules/issues"
+  "issue_tracker": "https://github.com/shmulyeng/kasa-native-schedules/issues",
+  "after_dependencies": [
+    "jewish_calendar",
+    "yidcal"
+  ]
 }

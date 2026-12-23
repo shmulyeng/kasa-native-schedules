@@ -1,5 +1,5 @@
 # Kasa Native Schedules for Home Assistant
-Version 0.4.4 — resilient device discovery, including remote sessions
+Version 0.4.5 — Jewish calendar scheduling, responsive device tiles and collapsible floors
 
 Manage schedules stored inside TP-Link Kasa switches and outlets. This is a companion integration to the built-in **TP-Link Smart Home** integration, not a replacement. It uses that integration's already authenticated python-kasa device connection (including newer encrypted connections when supported by the installed Home Assistant version). No additional cloud account or credentials are collected.
 
@@ -134,7 +134,7 @@ sequence:
       device_id: DEVICE_ID
     response_variable: current_rules
 ```
-Do not run this example repeatedly without reconciling rule IDs: create always creates a new schedule. Save returned IDs and use update on subsequent runs. For zmanim-based schedules, compute the timestamp in the device's timezone, format it as HH:MM:00, and upload before Shabbos. The integration does not calculate zmanim or automatically change schedules.
+Do not run this example repeatedly without reconciling rule IDs: create always creates a new schedule. Save returned IDs and use update on subsequent runs. For zmanim-based schedules, compute the timestamp in the device's timezone, format it as HH:MM:00, and upload before Shabbos. This example is for manual native rules; the optional Jewish calendar templates described below calculate zmanim and program dated rules automatically.
 
 ### Global scheduler state
 When the legacy list result has scheduler_enabled: 0, rules might not fire regardless of their individual enable status. After reviewing existing rules, explicitly enable the entire scheduler:
@@ -220,3 +220,18 @@ The included Python tests simulate both protocols, CRUD, pagination, date valida
 ### Discovery errors and remote access
 
 Remote access uses Home Assistant’s authenticated WebSocket connection, including Nabu Casa; switches are contacted only by the HA server. A failed TP-Link device query can make device metadata unavailable. v0.4.4 isolates those errors, keeps healthy devices visible, and reports partial discovery issues in the panel. Existing cached schedules are retained on partial discovery. For details, enable debug logging for the custom integration.
+
+### Responsive panel
+
+The dashboard uses a single column on narrow screens and automatically fits multiple device tiles on wider screens, based on available panel width. Devices remain sorted by floor and room, with room labels on desktop tiles and room headings on mobile. Click a floor heading to collapse or expand it; each browser remembers the preference per Home Assistant user. Floor collapse changes only the display, not schedule refresh or execution.
+
+
+## Jewish calendar schedules
+
+Open **Calendar settings** to enable or disable Jewish scheduling. It defaults on when Jewish Calendar or YidCal is configured, and inherits the region and candle-lighting/havdalah offsets. When both are configured the built-in Jewish Calendar takes precedence. Without either integration it defaults off, but can be enabled using Home Assistant's location and the bundled hdate calendar library. Explicit settings override inherited defaults.
+
+In **Jewish calendar**, create templates for regular weekdays, Erev Shabbos/Yom Tov, Shabbos, Yom Tov, Motzei, Chol Hamoed or a specific holiday. Select days, a fixed time or an offset relative to sunset/sunrise/candle lighting/havdalah/chatzos, and ON/OFF (optionally fade on compatible dimmers). Regular weekday excludes Erev, Shabbos, Yom Tov and Chol Hamoed. Erev Yom Tov means the day preceding the first day of a Yom Tov block. Motzei means the end of the uninterrupted block of holy days.
+
+The preview shows the next 14 days; previews do not change devices. Save a template, then use **Program devices** to reconcile dated one-time rules, or let the hourly automatic sync do it. A rolling 7-day programming horizon extends across consecutive holy days. The integration skips device writes during Shabbos/Yom Tov. Already programmed native rules can run without Home Assistant or internet access, provided the device clock and scheduler remain correct. Device clocks must use the same local timezone as the calendar. Check the programming status and actual stored rules before relying on the schedules. Device firmware support for dated rules and available slots varies; capacity is checked before programming, and native writes are not atomic.
+
+Existing native rules are never silently replaced. Convert overlapping weekly rules into calendar templates to avoid them firing on excluded days. Only verified calendar-owned rules are removed during reconciliation. Uncertain writes block additional calendar programming until the admin inspects native rules; do not acknowledge a pending write without verifying the device. Disabling calendar options or deleting a template removes its managed rules at the next safe sync (use Program devices if automatic sync is off).

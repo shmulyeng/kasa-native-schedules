@@ -1,5 +1,5 @@
 /* Kasa Native Schedules — no external JS or CSS dependencies. */
-const PANEL_VERSION = "0.4.4";
+const PANEL_VERSION = "0.4.5";
 const PANEL_ELEMENT = "kasa-schedules-panel-v"+PANEL_VERSION.replaceAll(".","-");
 const DAYS = ["sun","mon","tue","wed","thu","fri","sat"];
 const LABELS = ["S","M","T","W","T","F","S"];
@@ -10,6 +10,7 @@ const CACHE_MAX_AGE = 7 * 86400000;
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const enabled = v => v === true || v === 1 || v === "1" || v === "true";
 const clock = v => Number.isInteger(v) && v >= 0 && v < 1440 ? String(Math.floor(v/60)).padStart(2,"0")+":"+String(v%60).padStart(2,"0") : "";
+const prettyDate = d => new Date(d+"T12:00:00").toLocaleDateString(undefined,{weekday:"short",month:"short",day:"numeric"});
 const prettyClock = t => {
   if (!t) return "Unknown time";
   const [h,m] = t.split(":").map(Number);
@@ -29,6 +30,8 @@ function groupDevices(devices, nameOf=d=>d.alias||d.model||"Unnamed device") {
     ...f,rooms:[...f.rooms.values()].sort((a,b)=>(a.key==="__no_room")-(b.key==="__no_room")||sortName(a,b)).map(r=>({...r,devices:r.devices.sort((a,b)=>nameOf(a).localeCompare(nameOf(b),undefined,{numeric:true,sensitivity:"base"}))}))
   }));
 }
+const CAL_TYPES={regular:"Regular weekday",erev:"Erev Shabbos or Yom Tov",erev_shabbos:"Erev Shabbos",erev_yom_tov:"Erev Yom Tov",shabbos:"Shabbos",yom_tov:"Yom Tov",holy:"Shabbos or Yom Tov",motzei:"Motzei Shabbos or Yom Tov",motzei_shabbos:"Motzei Shabbos",motzei_yom_tov:"Motzei Yom Tov",chol_hamoed:"Chol Hamoed",holiday:"Specific Jewish holiday"};
+const CAL_REFS={fixed:"Fixed time",sunset:"Sunset",sunrise:"Sunrise",candle_lighting:"Candle lighting",havdalah:"Havdalah",chatzos:"Chatzos"};
 const FADE_PRESETS = [0,1,5,15,30,60,300,600,900,1800,2700,3600];
 const fadeLabel = seconds => seconds === 0 ? "Instant" : seconds >= 60 && seconds % 60 === 0
   ? (seconds/60)+" minute"+(seconds===60?"":"s") : seconds+" second"+(seconds===1?"":"s");
@@ -56,13 +59,29 @@ function ruleView(r) {
   return {time, when, repeat, days, date, on, fade, enabled: enabled(r.enable), name:r.name || "", id:String(r.id ?? ""), solar};
 }
 const styles = `
+.calendar-nav {display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 18px;}
+.calendar-nav button[aria-pressed="true"], .calendar-nav button[aria-pressed="true"]:hover:not(:disabled) {background:var(--primary-color,#0288d1);color:white;border-color:transparent;}
+.calendar-nav button:last-child {margin-left:auto;}
+.cal-layout {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,390px),1fr));gap:14px;align-items:start;}
+.cal-card {background:var(--card-background-color,#fff);border:1px solid var(--divider-color,#dfe4ea);border-radius:14px;padding:16px;min-width:0;}
+.cal-card h3 {margin:0;font-size:17px;}
+.cal-card-head {display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px;}
+.cal-row {padding:12px 0;border-top:1px solid var(--divider-color,#e5e7eb);display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap;}
+.cal-row > div {min-width:0;overflow-wrap:anywhere;}
+.cal-when {font-weight:650;}
+.cal-preview-list {max-height:560px;overflow:auto;}
+.cal-actions {display:flex;gap:6px;flex-wrap:wrap;}
+.cal-status {margin:12px 0;padding:12px;border:1px solid var(--divider-color,#dfe4ea);border-radius:9px;font-size:13px;overflow-wrap:anywhere;}
+.cal-short {font-size:12px;color:var(--secondary-text-color,#687281);margin:6px 0;}
+.cal-preview-draft {max-height:240px;overflow:auto;}
+
 :host { display:block; background:var(--primary-background-color,#f4f5f7); color:var(--primary-text-color,#18202a); min-height:100%; font:inherit; }
 * {box-sizing:border-box;}
 [hidden]{display:none!important;}
 .header { position:sticky; top:0; z-index:5; display:flex; align-items:center; gap:14px; padding:12px 22px; background:var(--app-header-background-color,var(--card-background-color,#fff)); color:var(--app-header-text-color,var(--primary-text-color,#18202a)); border-bottom:1px solid var(--divider-color,#e5e7eb); min-height:64px; }
 .header h1 { font-size:21px; font-weight:600; margin:0; flex:1; }
 .panel-version {display:block;font-size:11px;line-height:1.1;font-weight:400;opacity:.7;margin-top:3px;}
-main {max-width:1440px;margin:auto;padding:24px 24px 56px;}
+main {max-width:1800px;margin:auto;padding:24px 24px 56px;container-type:inline-size;}
 .top {display:flex;align-items:end;justify-content:space-between;gap:18px;margin-bottom:20px;flex-wrap:wrap;}
 h2 {font-size:26px;line-height:1.15;margin:0 0 7px;font-weight:650;letter-spacing:-.035em;}
 .muted {color:var(--secondary-text-color,#687281);font-size:13px;}
@@ -80,39 +99,51 @@ button:disabled {opacity:.45;cursor:not-allowed;}
 .primary {background:var(--primary-color,#0288d1);color:var(--text-primary-color,#fff);border-color:transparent;}
 .primary:hover:not(:disabled) {filter:brightness(.94);background:var(--primary-color,#0288d1);}
 .danger {color:var(--error-color,#d32f2f);}
-.device {margin:0 0 13px;overflow:hidden;}
-.floor-heading {display:flex;align-items:center;gap:12px;margin:30px 0 12px;padding:12px 0 10px;border-bottom:2px solid var(--divider-color,#dfe5ea);}
-.floor-heading:first-child {margin-top:14px;}
-.floor-heading h2 {margin:0;font-size:21px;letter-spacing:-.025em;flex:1;}
+.device {margin:0;overflow:hidden;min-width:0;align-self:start;}
+#devices {display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%, 360px),1fr));gap:14px;align-items:start;}
+#devices > .notice,.floor-heading,.room-heading {grid-column:1/-1;}
+.floor-heading {margin:14px 0 0;min-width:0;}
+.floor-toggle {display:flex;width:100%;align-items:center;gap:10px;padding:12px 14px;text-align:left;border-radius:10px;white-space:normal;}
+.floor-toggle .floor-name {flex:1;min-width:0;overflow-wrap:anywhere;font-size:20px;font-weight:650;}
+.floor-toggle .floor-count {flex:none;font-weight:400;}
+.floor-toggle .chevron {font-size:19px;color:var(--secondary-text-color,#687281);line-height:1;}
+.floor-heading:first-child {margin-top:0;}
+
 .floor-heading ha-icon {color:var(--primary-color,#0288d1);}
-.room-heading {display:flex;align-items:center;gap:8px;justify-content:space-between;margin:15px 0 8px;padding:0 3px;}
+.room-heading {display:flex;align-items:center;gap:8px;justify-content:space-between;margin:3px 0 -4px;padding:0 3px;}
+.tile-room {display:none;font-size:11px;color:var(--secondary-text-color,#687281);font-weight:600;margin-bottom:4px;overflow-wrap:anywhere;}
+@container (min-width: 734px) { .room-heading {display:none;} .tile-room {display:block;} }
 .room-heading h3 {margin:0;font-size:14px;letter-spacing:.015em;font-weight:650;color:var(--secondary-text-color,#687281);}
 .room-heading .muted {font-size:12px;}
 
-.device-head {display:flex;justify-content:space-between;align-items:center;gap:15px;padding:17px 18px;flex-wrap:wrap;}
-.device-title {display:flex;align-items:center;gap:12px;min-width:0;flex:1;}
+.device-head {display:flex;justify-content:space-between;align-items:center;gap:11px;padding:14px;flex-wrap:wrap;}
+.device-title {display:flex;align-items:center;gap:10px;min-width:0;flex:1 1 100%;}
+.device-title > div:last-child {min-width:0;overflow-wrap:anywhere;}
 .device-icon {display:grid;place-items:center;background:color-mix(in srgb,var(--primary-color,#039be5) 13%,transparent);color:var(--primary-color,#039be5);border-radius:12px;width:43px;height:43px;flex:none;}
 .device-icon ha-icon {--mdc-icon-size:24px}
 .device-title h3 {font-size:17px;font-weight:650;margin:0 0 4px;overflow-wrap:anywhere;}
-.device-controls,.row-controls {display:flex;align-items:center;gap:7px;flex-wrap:wrap;}
+.device-controls,.row-controls {display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0;}
+.device-controls {width:100%;justify-content:flex-end;}
+.device-controls > .status {margin-right:auto;}
+.device-controls button,.row-controls button {padding:8px 10px;}
 .status {font-size:12px;font-weight:600;border-radius:20px;padding:5px 9px;background:var(--secondary-background-color,#f2f3f5);}
 .status.good {color:var(--success-color,#218247);background:color-mix(in srgb,var(--success-color,#218247) 10%,transparent);}
 .status.warn {color:var(--warning-color,#bc7100);background:color-mix(in srgb,var(--warning-color,#bc7100) 12%,transparent);}
 .status.bad {color:var(--error-color,#c62828);background:color-mix(in srgb,var(--error-color,#c62828) 10%,transparent);}
-.content {border-top:1px solid var(--divider-color,#e2e5e9);padding:0 18px;}
-.rule {display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"identity controls" "week week";align-items:center;gap:14px 18px;padding:17px 0;border-bottom:1px solid var(--divider-color,#e5e7eb);}
-.rule-identity {grid-area:identity;display:flex;align-items:center;gap:16px;min-width:0;}
+.content {border-top:1px solid var(--divider-color,#e2e5e9);padding:0 14px;}
+.rule {display:grid;grid-template-columns:minmax(0,1fr);grid-template-areas:"identity" "week" "controls";align-items:center;gap:9px;padding:13px 0;border-bottom:1px solid var(--divider-color,#e5e7eb);}
+.rule-identity {grid-area:identity;display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0;}
 .rule-main {min-width:0;display:grid;gap:4px;}
-.rule-actions {grid-area:controls;display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:flex-end;}
+.rule-actions {grid-area:controls;display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:space-between;}
 .rule-week {grid-area:week;min-width:0;}
-.rule-time-box {flex:0 1 auto;min-width:110px;}
-.rule-time {font-size:23px;line-height:1.15;font-weight:700;letter-spacing:-.045em;font-variant-numeric:tabular-nums;}
+.rule-time-box {flex:0 1 auto;min-width:0;}
+.rule-time {font-size:22px;line-height:1.15;font-weight:700;letter-spacing:-.045em;font-variant-numeric:tabular-nums;}
 .rule-name {font-size:14px;font-weight:600;overflow-wrap:anywhere;}
 .rule-sub {display:flex;align-items:center;gap:7px;flex-wrap:wrap;}
 .rule-state {display:flex;align-items:center;gap:6px;flex-wrap:wrap;}
 .rule.disabled-rule .day.active {background:color-mix(in srgb,var(--secondary-text-color,#687281) 15%,transparent);color:var(--secondary-text-color,#687281);border-color:color-mix(in srgb,var(--secondary-text-color,#687281) 35%,transparent);}
 .days,.week {display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;}
-.day {text-align:center;font-size:13px;font-weight:550;padding:11px 2px;border-radius:8px;min-width:0;border:1px solid var(--divider-color,#e1e5eb);background:var(--secondary-background-color,#f2f4f6);color:var(--secondary-text-color,#697786);}
+.day {text-align:center;font-size:13px;font-weight:550;padding:8px 2px;border-radius:8px;min-width:0;border:1px solid var(--divider-color,#e1e5eb);background:var(--secondary-background-color,#f2f4f6);color:var(--secondary-text-color,#697786);}
 .day.active {background:color-mix(in srgb,var(--primary-color,#0288d1) 15%,var(--card-background-color,#fff));color:var(--primary-text-color,#18202a);font-weight:700;border-color:color-mix(in srgb,var(--primary-color,#0288d1) 60%,transparent);}
 .day.active::after {content:"";display:block;width:5px;height:5px;margin:5px auto 0;border-radius:50%;background:var(--primary-color,#0288d1);}
 .day:not(.active)::after {content:"";display:block;height:5px;margin-top:5px;}
@@ -153,7 +184,7 @@ pre {max-height:260px;overflow:auto;white-space:pre-wrap;word-break:break-all;}
 class KasaSchedulesPanel extends HTMLElement {
   constructor() {
     super(); this.attachShadow({mode:"open"}); this.devices=[]; this.data=new Map(); this.writeErrors=new Map();
-    this.search=""; this.filter="all"; this.collapsed=new Set(); this.busy=new Set(); this.readVersions=new Map(); this.generation=0; this.cacheKey=null; this.loading=false; this.message=""; this.error=""; this.discoveryErrors=[]; this.ready=false;
+    this.search=""; this.filter="all"; this.collapsed=new Set(); this.collapsedFloors=new Set(); this.busy=new Set(); this.readVersions=new Map(); this.generation=0; this.cacheKey=null; this.loading=false; this.message=""; this.error=""; this.discoveryErrors=[]; this.calendarState=null; this.calendarPreview=null; this.calendarOpen=false; this.calendarError=""; this.calendarBusy=false; this.ready=false;
     this.shadowRoot.addEventListener("click", e=>this.click(e));
     this.shadowRoot.addEventListener("input", e=>this.input(e));
     this.shadowRoot.addEventListener("change", e=>this.change(e));
@@ -164,7 +195,7 @@ class KasaSchedulesPanel extends HTMLElement {
     if(key!==this.cacheKey){
       this.generation++;this.cacheKey=key;this.ready=false;this.loading=false;
       this.devices=[];this.data=new Map();this.readVersions=new Map();this.busy=new Set();this.writeErrors=new Map();
-      this.error="";this.discoveryErrors=[];this.message="";this.lastRefresh=0;this.search="";this.filter="all";this.collapsed.clear();
+      this.error="";this.discoveryErrors=[];this.message="";this.lastRefresh=0;this.search="";this.filter="all";this.collapsed.clear();this.collapsedFloors.clear();this.calendarState=null;this.calendarPreview=null;this.calendarOpen=false;this.calendarError="";this.calendarBusy=false;
       this.shadowRoot.querySelector("dialog")?.close();
       const search=this.shadowRoot.querySelector("#search"), filter=this.shadowRoot.querySelector("#filter");
       if(search)search.value="";if(filter)filter.value="all";
@@ -176,14 +207,27 @@ class KasaSchedulesPanel extends HTMLElement {
   get hass() {return this._hass;}
   set narrow(value) {this._narrow=value; const menu=this.shadowRoot.querySelector("ha-menu-button");if(menu)menu.narrow=value;}
   start(){
-    this.ready=true;this.loadCache();this.render();this.refreshAll();
-    if(!this.timer)this.timer=setInterval(()=>{if(this.isConnected&&document.visibilityState!=="hidden")this.refreshAll(true);},AUTO_REFRESH_MS);
+    this.ready=true;this.loadFloorPreferences();this.loadCache();this.render();this.refreshAll();this.loadCalendar();
+    if(!this.timer)this.timer=setInterval(()=>{if(this.isConnected&&document.visibilityState!=="hidden"){this.refreshAll(true);if(!this.calendarBusy)this.loadCalendar(this.calendarOpen);}},AUTO_REFRESH_MS);
   }
   connectedCallback(){this.render();if(this._hass&&!this.ready)this.start();}
   disconnectedCallback(){
     this.generation++;this.loading=false;this.ready=false;clearInterval(this.timer);this.timer=null;
     this.readVersions.clear();this.busy.clear();
     for(const [id,state] of this.data)this.data.set(id,{...state,loading:false,cached:Array.isArray(state.rules)});
+  }
+  loadFloorPreferences(){
+    if(!this.cacheKey)return;
+    try{
+      const stored=JSON.parse(localStorage.getItem(this.cacheKey+":floors")||"[]");
+      this.collapsedFloors=new Set(Array.isArray(stored)?stored.filter(v=>typeof v==="string"):[]);
+    }catch{this.collapsedFloors=new Set();}
+  }
+  toggleFloor(key){
+    if(!this.collapsedFloors)this.collapsedFloors=new Set();
+    this.collapsedFloors.has(key)?this.collapsedFloors.delete(key):this.collapsedFloors.add(key);
+    if(this.cacheKey)try{localStorage.setItem(this.cacheKey+":floors",JSON.stringify([...this.collapsedFloors]));}catch{}
+    this.renderList();
   }
   loadCache(){
     if(!this.cacheKey)return;
@@ -203,6 +247,118 @@ class KasaSchedulesPanel extends HTMLElement {
     }catch{/* Storage disabled or full; keep using in-memory results. */}
   }
   nextRead(id){const token=(this.readVersions.get(id)||0)+1;this.readVersions.set(id,token);return token;}
+  async loadCalendar(withPreview=false){
+    const gen=this.generation;
+    try{
+      const state=await this.rpc("calendar_get");
+      if(gen!==this.generation||!state?.settings||this.calendarBusy)return;
+      this.calendarState=state;
+      if(withPreview&&state.settings.enabled){
+        const preview=await this.rpc("calendar_preview",{days:14});
+        if(gen!==this.generation||this.calendarBusy)return;
+        this.calendarPreview=preview;
+      }else if(!state.settings.enabled)this.calendarPreview=null;
+      if(gen===this.generation){this.calendarError="";this.renderCalendar();if(!this.calendarOpen)this.renderList();}
+    }catch(e){if(gen===this.generation){this.calendarError=this.errorText(e);this.renderCalendar();}}
+  }
+  calendarTarget(t){return this.devices.find(d=>d.device_id===t.device_id&&(d.outlet??null)===(t.outlet??null));}
+  calendarName(t){const d=this.calendarTarget(t);return d?this.deviceName(d):"Unavailable device";}
+  calendarSummary(t){return (CAL_TYPES[t.day_type]||t.day_type)+" · "+(t.reference==="fixed"?prettyClock(t.time):((t.offset?Math.abs(t.offset)+" min "+(t.offset<0?"before ":"after "):"")+(CAL_REFS[t.reference]||t.reference)))}
+  isManaged(d,r){
+    const k=d.device_id+":"+(d.outlet??"");
+    return Object.values(this.calendarState?.owned?.[k]?.rules||{}).some(v=>String(v.id)===String(r.id));
+  }
+  calendarRows(preview,limit=100){
+    if(!preview)return '<div class="muted">Select Preview to calculate upcoming actions.</div>';
+    const errors=(preview.errors||[]).map(e=>'<div class="cal-status danger">'+esc(e)+'</div>').join("");
+    return errors+(preview.events||[]).slice(0,limit).map(e=>`<div class="cal-row"><div><div class="cal-when">${esc(prettyDate(e.date))} · ${esc(prettyClock(e.time))}</div><div class="muted">${esc(e.day_type)} · ${esc(this.calendarName(e))}</div><div class="cal-short">${esc(e.name)} · ${this.calendarState?.owned?.[e.device_id+":"+(e.outlet??"")]?.rules?.[e.key]?"Previously programmed":"Planned"}</div></div><span class="status ${e.turn_on?"good":""}">${e.turn_on?"ON":"OFF"}</span></div>`).join("")+(!(preview.events||[]).length?'<div class="empty">No matching upcoming events.</div>':"");
+  }
+  renderCalendar(){
+    const root=this.shadowRoot, pane=root?.querySelector("#calendar-pane"), regular=root?.querySelector("#regular-pane");
+    if(!pane||!regular)return;
+    const state=this.calendarState, settings=state?.settings;
+    const nav=root.querySelector('[data-action="calendar-tab"]');
+    nav.hidden=!settings?.enabled&&!state?.templates?.length&&!Object.keys(state?.owned||{}).length;
+    nav.setAttribute("aria-pressed",String(!!this.calendarOpen));
+    root.querySelector('[data-action="regular-tab"]').setAttribute("aria-pressed",String(!this.calendarOpen));
+    regular.hidden=!!this.calendarOpen;pane.hidden=!this.calendarOpen;root.querySelector("#device-top").hidden=!!this.calendarOpen;
+    if(!this.calendarOpen)return;
+    const templates=state?.templates||[], statuses=Object.entries(state?.status||{});
+    const statusMarkup=statuses.map(([key,value])=>`<div class="cal-status"><strong>${esc(this.calendarName({device_id:key.split(":")[0],outlet:key.split(":")[1]?Number(key.split(":")[1]):null}))}</strong><div class="${value.error?"danger":"muted"}">${esc(value.error||(`${value.programmed||0} native actions verified`+(value.through?" · through "+value.through.slice(0,10):"")))}</div>${(value.warnings||[]).map(w=>'<div class="cal-short">'+esc(w)+'</div>').join("")}${state.pending?.includes(key)?`<button data-action="calendar-ack" data-target="${esc(key)}">Acknowledge inspected rules</button>`:""}</div>`).join("");
+    const scroll=pane.querySelector(".cal-preview-list")?.scrollTop||0;
+    const markup=`<div class="top"><div><h2>Jewish calendar schedules</h2><div class="muted">${esc(settings?.diaspora?"Diaspora":"Israel")} · ${esc(settings?.source||"Calendar")} · ${esc(settings?.time_zone||"")}</div></div><div class="cal-actions"><button data-action="calendar-preview" ${this.calendarBusy?"disabled":""}>Refresh preview</button><button data-action="calendar-sync" class="primary" ${this.calendarBusy?"disabled":""}>Program devices</button></div></div>
+      ${!settings?.enabled?'<div class="notice">Calendar options are disabled. Program devices to remove previously managed rules when it is safe to do so.</div>':""}
+      ${this.calendarError?'<div class="notice bad">'+esc(this.calendarError)+'</div>':""}
+      <div class="cal-layout"><section class="cal-card"><div class="cal-card-head"><h3>Schedule templates</h3><button data-action="calendar-new" class="primary" ${!settings?.enabled||this.calendarBusy?"disabled":""}>+ Add calendar schedule</button></div>
+      ${templates.map(t=>`<div class="cal-row"><div><strong>${esc(t.name)}</strong><div class="muted">${esc(this.calendarName(t))} · ${esc(this.calendarSummary(t))}</div><div class="cal-short">${esc(DAYS.map((d,i)=>t.days.includes(d)?LABELS[i]:"–").join(" "))} · ${t.turn_on?"ON":"OFF"} · ${t.enabled?"Enabled":"Disabled"}</div></div><div class="cal-actions"><button data-action="calendar-edit" ${!settings?.enabled||this.calendarBusy?"disabled":""} data-template="${esc(t.id)}">Edit</button><button class="danger" data-action="calendar-delete" ${this.calendarBusy?"disabled":""} data-template="${esc(t.id)}">Delete</button></div></div>`).join("")||'<div class="empty">No calendar schedules yet.</div>'}</section>
+      <section class="cal-card"><div class="cal-card-head"><h3>Upcoming schedules</h3><span class="muted">Next 14 days · preview</span></div><div class="cal-preview-list">${this.calendarRows(this.calendarPreview)}</div></section></div>
+      <section class="cal-card" style="margin-top:14px"><h3>Device programming status</h3><div class="cal-short">Rolling 7-day window; extended to cover consecutive holy days. Preview is not proof of programming.</div>${statusMarkup||'<div class="empty">No calendar rules programmed yet.</div>'}</section>`;
+    if(pane.innerHTML!==markup){pane.innerHTML=markup;const list=pane.querySelector('.cal-preview-list');if(list)list.scrollTop=scroll;}
+  }
+  openCalendarSettings(){
+    const s=this.calendarState?.settings;
+    if(!s)return;
+    const dialog=this.shadowRoot.querySelector("dialog");
+    dialog.innerHTML=`<h3>Calendar settings</h3><form id="calendar-settings-form">
+      <label class="check"><input name="enabled" type="checkbox" ${s.enabled?"checked":""}>Enable Jewish calendar options</label>
+      <div class="muted">Automatically defaults on when YidCal or Jewish Calendar is configured. Disabling stops new calendar rules and removes managed rules at the next safe sync.</div>
+      <div class="field"><label for="region">Holiday observance</label><select id="region" name="diaspora"><option value="true" ${s.diaspora?"selected":""}>Diaspora (Chutz La'aretz)</option><option value="false" ${!s.diaspora?"selected":""}>Israel</option></select><div class="muted">Default source: ${esc(s.source)}</div></div>
+      <label class="check"><input name="auto_sync" type="checkbox" ${s.auto_sync?"checked":""}>Automatically refresh device schedules every hour</label>
+      <div class="field"><label for="candles">Candle lighting: minutes before sunset</label><input id="candles" name="candle_offset" type="number" min="0" max="120" value="${esc(s.candle_offset)}" required></div>
+      <div class="field"><label for="havdalah">Havdalah: minutes after sunset (0 = calculated nightfall)</label><input id="havdalah" name="havdalah_offset" type="number" min="0" max="180" value="${esc(s.havdalah_offset)}" required></div>
+      <div class="field"><label for="capacity">Default capacity for devices that don't report a limit</label><input id="capacity" name="capacity" type="number" min="1" max="64" value="${esc(s.capacity)}" required></div>
+      <div class="muted">Calendar location and timezone: ${esc(s.time_zone)}. Device clocks must match Home Assistant. Automatic programming pauses during Shabbos and Yom Tov.</div>
+      <div id="form-error" class="danger" role="alert"></div><div class="actions"><button type="button" data-action="close">Cancel</button><button class="primary" type="submit">Save settings</button></div></form>`;
+    dialog.showModal();
+  }
+  openCalendarEditor(t){
+    const dialog=this.shadowRoot.querySelector("dialog");
+    const target=t?this.calendarTarget(t):null;
+    const opt=(obj,selected)=>Object.entries(obj).map(([v,l])=>`<option value="${esc(v)}" ${v===selected?"selected":""}>${esc(l)}</option>`).join("");
+    this.calendarEditing=t||null;
+    dialog.innerHTML=`<h3>${t?"Edit":"New"} calendar schedule</h3><form id="calendar-editor">
+      <div class="field"><label for="cal-device">Device</label><select id="cal-device" name="device" required>${t&&!target?'<option value="" selected disabled>Original device unavailable</option>':""}${this.devices.filter(d=>d.device_id).map(d=>`<option value="${esc(this.id(d))}" ${target===d?"selected":""}>${esc(this.deviceName(d))}</option>`).join("")}</select></div>
+      <div class="field"><label for="cal-name">Schedule name</label><input id="cal-name" name="name" maxlength="64" required value="${esc(t?.name||"")}" placeholder="Erev Shabbos lights"></div>
+      <div class="field"><label for="cal-type">Day type (local civil date)</label><select name="day_type" id="cal-type">${opt(CAL_TYPES,t?.day_type||"erev")}</select></div>
+      <div class="field cal-holiday" ${t?.day_type==="holiday"?"":"hidden"}><label for="cal-holiday">Holiday identifier</label><input id="cal-holiday" name="holiday" value="${esc(t?.holiday||"")}" placeholder="e.g. rosh_hashana_i"></div>
+      <fieldset class="field fieldset"><legend>Days of week</legend><div class="week">${DAYS.map((d,i)=>`<label title="${FULL_DAYS[i]}"><input name="days" type="checkbox" value="${d}" aria-label="${FULL_DAYS[i]}" ${(!t||t.days.includes(d))?"checked":""}><span>${LABELS[i]}</span></label>`).join("")}</div></fieldset>
+      <div class="field"><label for="cal-reference">Time reference</label><select name="reference" id="cal-reference">${opt(CAL_REFS,t?.reference||"sunset")}</select></div>
+      <div class="field cal-fixed" ${t?.reference==="fixed"?"":"hidden"}><label for="cal-time">Local time</label><input id="cal-time" name="time" type="time" value="${esc(t?.time||"18:00")}"></div>
+      <div class="field cal-offset" ${t?.reference==="fixed"?"hidden":""}><label for="cal-minutes">Offset (minutes)</label><div style="display:flex;gap:8px"><input id="cal-minutes" name="minutes" type="number" min="0" max="720" value="${Math.abs(t?.offset??-60)}" required style="flex:1"><select name="direction"><option value="-1" ${(t?.offset??-60)<0?"selected":""}>Before</option><option value="1" ${(t?.offset??-60)>=0?"selected":""}>After</option></select></div></div>
+      <div class="field"><label for="cal-power">Action</label><select name="power" id="cal-power"><option value="on" ${t?.turn_on!==false?"selected":""}>Turn ON</option><option value="off" ${t?.turn_on===false?"selected":""}>Turn OFF</option></select></div>
+      <div class="field"><label for="cal-fade">Fade rate (compatible dimmers only)</label><select id="cal-fade" name="fade"><option value="">Device default</option>${FADE_PRESETS.filter(v=>v!==1).map(v=>`<option value="${v}" ${t?.fade_seconds===v?"selected":""}>${esc(fadeLabel(v))}</option>`).join("")}</select></div>
+      <label class="check"><input type="checkbox" name="enabled" ${t?.enabled!==false?"checked":""}>Enable template</label>
+      <div id="form-error" role="alert" class="danger"></div><button type="button" data-action="calendar-draft-preview">Preview next 14 days</button><div class="cal-preview-draft"></div>
+      <div class="actions"><button type="button" data-action="close">Cancel</button><button type="submit" class="primary">Save template</button></div></form>`;
+    dialog.showModal();
+  }
+  calendarDraft(form){
+    const f=new FormData(form),d=this.devices.find(d=>this.id(d)===f.get("device"));
+    if(!d)throw Error("Select a device");
+    const name=f.get("name").trim(),days=f.getAll("days"),reference=f.get("reference"),type=f.get("day_type");
+    if(!name||!days.length)throw Error("Enter a name and select weekdays");
+    const draft={...this.target(d),name,day_type:type,days,reference,offset:reference==="fixed"?0:Number(f.get("minutes"))*Number(f.get("direction")),turn_on:f.get("power")==="on",enabled:f.has("enabled")};
+    if(this.calendarEditing)draft.id=this.calendarEditing.id;
+    if(reference==="fixed")draft.time=f.get("time");
+    if(type==="holiday")draft.holiday=f.get("holiday").trim();
+    if(f.get("fade")!=="")draft.fade_seconds=Number(f.get("fade"));
+    return draft;
+  }
+  async calendarAction(action,data={}){
+    if(this.calendarBusy)return;
+    this.calendarBusy=true;this.calendarError="";this.renderCalendar();
+    try{
+      const result=await this.rpc(action,data);
+      if(result.settings)this.calendarState=result;
+      if(result.message)this.calendarError=result.message;
+      if(this.calendarState?.settings?.enabled){
+        try{this.calendarPreview=await this.rpc("calendar_preview",{days:14});}
+        catch(e){this.calendarError="Saved, but preview failed: "+this.errorText(e);}
+      }else this.calendarPreview=null;
+      if(action==="calendar_sync")await this.refreshAll();
+    }catch(e){this.calendarError=this.errorText(e);throw e;}
+    finally{this.calendarBusy=false;this.renderCalendar();}
+  }
   async rpc(service,data={}) {
     if(!this._hass) throw new Error("Home Assistant not connected");
     const res=await this._hass.callWS({type:"call_service",domain:"kasa_schedule",service,service_data:data,return_response:true});
@@ -269,6 +425,8 @@ class KasaSchedulesPanel extends HTMLElement {
   input(e){if(e.target.id==="search"){this.search=e.target.value;this.renderList();}}
   change(e){
     if(e.target.id==="filter"){this.filter=e.target.value;this.renderList();}
+    if(e.target.name==="day_type"&&e.target.form?.id==="calendar-editor")e.target.form.querySelector(".cal-holiday").hidden=e.target.value!=="holiday";
+    if(e.target.name==="reference"&&e.target.form?.id==="calendar-editor"){e.target.form.querySelector(".cal-fixed").hidden=e.target.value!=="fixed";e.target.form.querySelector(".cal-offset").hidden=e.target.value==="fixed";}
     if(e.target.name==="mode"){const f=e.target.form;f.querySelector(".weekfield").hidden=e.target.value!=="weekly";f.querySelector(".datefield").hidden=e.target.value!=="once";}
   }
   deviceFrom(el){return this.devices.find(d=>this.id(d)===el.dataset.device);}
@@ -277,6 +435,22 @@ class KasaSchedulesPanel extends HTMLElement {
     const action=b.dataset.action;
     if(action==="refresh-all"){await this.refreshAll();return;}
     if(action==="close"){this.shadowRoot.querySelector("dialog")?.close();return;}
+    if(action==="toggle-floor"){this.toggleFloor(b.dataset.floor);return;}
+    if(action==="regular-tab"){this.calendarOpen=false;this.renderCalendar();return;}
+    if(action==="calendar-tab"){this.calendarOpen=true;this.renderCalendar();await this.loadCalendar(true);return;}
+    if(action==="calendar-settings"){await this.loadCalendar();this.openCalendarSettings();return;}
+    if(action==="calendar-new"){this.openCalendarEditor();return;}
+    if(action==="calendar-edit"){const t=this.calendarState?.templates.find(t=>t.id===b.dataset.template);if(t)this.openCalendarEditor(t);return;}
+    if(action==="calendar-preview"){await this.loadCalendar(true);return;}
+    if(action==="calendar-sync"){if(confirm("Program the previewed calendar rules directly onto the devices? Existing manual rules will not be changed."))await this.calendarAction("calendar_sync").catch(()=>{});return;}
+    if(action==="calendar-delete"){if(confirm("Delete this template? Previously programmed rules are removed at the next safe sync."))await this.calendarAction("calendar_delete",{id:b.dataset.template}).catch(()=>{});return;}
+    if(action==="calendar-ack"){if(confirm("Confirm you inspected the raw native rules and removed any duplicate caused by the uncertain write. Reconciliation will be allowed again."))await this.calendarAction("calendar_acknowledge",{target:b.dataset.target}).catch(()=>{});return;}
+    if(action==="calendar-draft-preview"){
+      const form=b.closest("form"),error=form.querySelector("#form-error");error.textContent="";
+      b.disabled=true;
+      try{const draft=this.calendarDraft(form),result=await this.rpc("calendar_preview",{template:draft,days:14});form.querySelector(".cal-preview-draft").innerHTML=this.calendarRows({...result,events:(result.events||[]).filter(e=>e.template_id===(draft.id||"preview"))});}
+      catch(e){error.textContent=this.errorText(e);}finally{b.disabled=false;}return;
+    }
     const d=this.deviceFrom(b);if(!d)return;
     const id=this.id(d), state=this.data.get(id)||{};
     if(action==="collapse"){this.collapsed.has(id)?this.collapsed.delete(id):this.collapsed.add(id);this.renderList();return;}
@@ -360,6 +534,14 @@ class KasaSchedulesPanel extends HTMLElement {
     dialog.showModal();
   }
   async submit(e){
+    if(["calendar-editor","calendar-settings-form"].includes(e.target.id)){
+      e.preventDefault();const form=e.target,error=form.querySelector("#form-error");error.textContent="";
+      try{
+        if(form.id==="calendar-editor")await this.calendarAction("calendar_save",{template:this.calendarDraft(form)});
+        else{const f=new FormData(form);await this.calendarAction("calendar_settings",{enabled:f.has("enabled"),diaspora:f.get("diaspora")==="true",auto_sync:f.has("auto_sync"),candle_offset:Number(f.get("candle_offset")),havdalah_offset:Number(f.get("havdalah_offset")),capacity:Number(f.get("capacity"))});}
+        this.shadowRoot.querySelector("dialog").close();
+      }catch(e){error.textContent=this.errorText(e);}return;
+    }
     if(e.target.id!=="editor")return;e.preventDefault();
     const {device,rule,r}=this.editor;
     const current=this.devices.find(d=>this.id(d)===this.id(device)&&d.device_id===device.device_id);
@@ -387,10 +569,10 @@ class KasaSchedulesPanel extends HTMLElement {
     // Build the shell once: search, focus and open editors survive reads.
     if(!this.shadowRoot.querySelector("#devices")){
       this.shadowRoot.innerHTML=`<style>${styles}</style><header class="header"><ha-menu-button></ha-menu-button><h1>Kasa Schedules <span class="panel-version">v${PANEL_VERSION}</span></h1><button class="primary" data-action="refresh-all">Refresh all</button></header>
-        <main><div class="top"><div><h2>Device schedules</h2><div class="muted">Rules are stored and executed directly on your Kasa devices.</div></div><div id="refresh-status" class="refresh-status" role="status"></div></div>
-        <div id="stats"></div><div id="notices"></div>
+        <main><div class="top" id="device-top"><div><h2>Device schedules</h2><div class="muted">Rules are stored and executed directly on your Kasa devices.</div></div><div id="refresh-status" class="refresh-status" role="status"></div></div>
+        <div class="calendar-nav"><button data-action="regular-tab" aria-pressed="true">Device schedules</button><button data-action="calendar-tab" aria-pressed="false" hidden>Jewish calendar</button><button data-action="calendar-settings">Calendar settings</button></div><section id="regular-pane"><div id="stats"></div><div id="notices"></div>
         <div class="toolbar"><input type="search" id="search" aria-label="Search devices, rooms or floors" placeholder="Search devices, rooms or floors" value="${esc(this.search)}"><select id="filter" aria-label="Filter devices"><option value="all">All devices</option><option value="scheduled">With schedules</option><option value="empty">No schedules</option><option value="error">Needs attention</option></select></div>
-        <section id="devices" aria-label="Device schedule list"></section><dialog></dialog></main>`;
+        <section id="devices" aria-label="Device schedule list"></section></section><section id="calendar-pane" hidden></section><dialog></dialog></main>`;
       const menu=this.shadowRoot.querySelector("ha-menu-button");menu.hass=this._hass;menu.narrow=this._narrow;
       this.shadowRoot.querySelector("#filter").value=this.filter;
     }
@@ -401,6 +583,7 @@ class KasaSchedulesPanel extends HTMLElement {
       ? `<span class="spinner" aria-hidden="true"></span>${cached?"Showing cached schedules · ":""}Refreshing in background`
       : cached?"Some schedules are cached · see device status":this.lastRefresh?`Last refreshed ${esc(new Date(this.lastRefresh).toLocaleTimeString([], {hour:"numeric",minute:"2-digit"}))}`:"Local device time";
     this.renderList();
+    this.renderCalendar();
   }
   renderList(){
     const root=this.shadowRoot, stats=root.querySelector("#stats"), notices=root.querySelector("#notices"), container=root.querySelector("#devices");if(!container)return;
@@ -416,7 +599,9 @@ class KasaSchedulesPanel extends HTMLElement {
     const entries=[];
     for(const floor of groupDevices(items,d=>this.deviceName(d))){
       const key="floor:"+floor.key;
-      entries.push([key,`<div class="floor-heading" data-card="${esc(key)}"><ha-icon icon="mdi:layers-outline"></ha-icon><h2>${esc(floor.name)}</h2><span class="muted">${floor.count} device${floor.count===1?"":"s"}</span></div>`]);
+      const collapsed=this.collapsedFloors?.has(floor.key)||false;
+      entries.push([key,`<div class="floor-heading" data-card="${esc(key)}"><button class="floor-toggle" data-action="toggle-floor" data-floor="${esc(floor.key)}" aria-expanded="${!collapsed}"><ha-icon icon="mdi:layers-outline"></ha-icon><span class="floor-name">${esc(floor.name)}</span><span class="muted floor-count">${floor.count} device${floor.count===1?"":"s"}</span><span class="chevron" aria-hidden="true">${collapsed?"▸":"▾"}</span></button></div>`]);
+      if(collapsed)continue;
       for(const room of floor.rooms){
         const roomKey="room:"+floor.key+":"+room.key;
         entries.push([roomKey,`<div class="room-heading" data-card="${esc(roomKey)}"><h3>${esc(room.name)}</h3><span class="muted">${room.devices.length} device${room.devices.length===1?"":"s"}</span></div>`]);
@@ -458,13 +643,13 @@ class KasaSchedulesPanel extends HTMLElement {
     else if(!failed)content+='<div class="empty">Refresh to read this device.</div>';
     if(writeError)content=`<div class="notice bad" role="alert">Schedule change failed: ${esc(writeError)}</div>`+content;
     const last=s.readAt?`<div class="last-read">${s.cached||failed?"Last known":"Last read"} · ${esc(new Date(s.readAt).toLocaleString([], {month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}))}</div>`:"";
-    return `<article class="device" data-card="${esc(id)}"><div class="device-head"><div class="device-title"><div class="device-icon"><ha-icon icon="${d.kind==="wallswitch"||d.kind==="dimmer"?"mdi:light-switch":"mdi:power-socket-us"}"></ha-icon></div><div><h3>${esc(this.deviceName(d))}</h3><div class="muted">${esc(d.model)}${d.host?" · "+esc(d.host):""}${d.outlet!=null?" · Outlet "+esc(d.outlet):""}</div>${last}</div></div><div class="device-controls"><span class="status ${failed||writeError?"bad":schedulerOff||s.cached?"warn":hasRules?"good":""}">${esc(status)}</span>${btn("refresh","Refresh",locked||s.loading?"disabled":"")}${btn("create","+ Add schedule",locked||!hasRules?'disabled':'class="primary"')}${btn("collapse",collapsed?"Show":"Hide",'aria-expanded="'+!collapsed+'"')}</div></div>${collapsed?"":'<div class="content">'+content+'</div>'}</article>`;
+    return `<article class="device" data-card="${esc(id)}"><div class="device-head"><div class="device-title"><div class="device-icon"><ha-icon icon="${d.kind==="wallswitch"||d.kind==="dimmer"?"mdi:light-switch":"mdi:power-socket-us"}"></ha-icon></div><div><div class="tile-room">${esc(d.area_name||"Unassigned")}</div><h3>${esc(this.deviceName(d))}</h3><div class="muted">${esc(d.model)}${d.host?" · "+esc(d.host):""}${d.outlet!=null?" · Outlet "+esc(d.outlet):""}</div>${last}</div></div><div class="device-controls"><span class="status ${failed||writeError?"bad":schedulerOff||s.cached?"warn":hasRules?"good":""}">${esc(status)}</span>${btn("refresh","Refresh",locked||s.loading?"disabled":"")}${btn("create","+ Add schedule",locked||!hasRules?'disabled':'class="primary"')}${btn("collapse",collapsed?"Show":"Hide",'aria-expanded="'+!collapsed+'"')}</div></div>${collapsed?"":'<div class="content">'+content+'</div>'}</article>`;
   }
   ruleRow(d,r,locked){
-    const v=ruleView(r), id=this.id(d);
+    const v=ruleView(r), id=this.id(d), managed=this.isManaged(d,r);
     const buttons=(action,label,extra="")=>`<button data-action="${action}" data-device="${esc(id)}" data-rule="${esc(v.id)}" ${extra} ${locked||!v.id?"disabled":""}>${label}</button>`;
     const weekdays=v.repeat?`<div class="days" role="group" aria-label="Scheduled weekdays">${DAYS.map((day,i)=>`<span class="day ${v.days.includes(day)?"active":""}" title="${FULL_DAYS[i]}: ${v.days.includes(day)?"scheduled":"not scheduled"}" aria-label="${FULL_DAYS[i]}, ${v.days.includes(day)?"scheduled":"not scheduled"}">${LABELS[i]}</span>`).join("")}</div>`:`<div class="muted">${esc(v.date||"One time / device-defined")}</div>`;
-    return `<div class="rule ${v.enabled?"":"disabled-rule"}"><div class="rule-identity"><div class="rule-time-box"><div class="rule-time">${esc(v.when)}</div><div class="rule-sub"><span class="status ${v.on===true?"good":""}">${v.on===undefined?"Custom":v.on?"ON":"OFF"}</span>${v.fade!==undefined?`<span class="muted">Fade: ${esc(fadeLabel(v.fade))}</span>`:""}</div></div><div class="rule-main"><div class="rule-name">${esc(v.name||"Scheduled action")}</div><span class="muted">${v.repeat?"Weekly":esc(v.date||"One time")}</span></div></div><div class="rule-actions"><span class="status ${v.enabled?"good":""}">${v.enabled?"Enabled":"Disabled"}</span><div class="row-controls">${buttons(v.enabled?"disable":"enable",v.enabled?"Disable":"Enable")}${buttons("edit","Edit")}${buttons("delete","Delete",'class="danger"')}</div></div><div class="rule-week">${weekdays}</div></div>`;
+    return `<div class="rule ${v.enabled?"":"disabled-rule"}"><div class="rule-identity"><div class="rule-time-box"><div class="rule-time">${esc(v.when)}</div><div class="rule-sub"><span class="status ${v.on===true?"good":""}">${v.on===undefined?"Custom":v.on?"ON":"OFF"}</span>${v.fade!==undefined?`<span class="muted">Fade: ${esc(fadeLabel(v.fade))}</span>`:""}</div></div><div class="rule-main"><div class="rule-name">${esc(v.name||"Scheduled action")}</div><span class="muted">${v.repeat?"Weekly":esc(v.date||"One time")}</span></div></div><div class="rule-actions"><span class="status ${v.enabled?"good":""}">${v.enabled?"Enabled":"Disabled"}</span><div class="row-controls">${managed?'<span class="muted">Calendar-managed</span>':buttons(v.enabled?"disable":"enable",v.enabled?"Disable":"Enable")+buttons("edit","Edit")+buttons("delete","Delete",'class="danger"')}</div></div><div class="rule-week">${weekdays}</div></div>`;
 
   }
 }

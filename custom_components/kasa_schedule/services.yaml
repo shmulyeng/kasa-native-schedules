@@ -318,3 +318,77 @@ set_scheduler:
       selector:
         boolean: {}
       required: true
+calendar_get:
+  name: Get Jewish calendar settings
+  description: Read calendar preferences, templates and programming status.
+calendar_preview:
+  name: Preview Jewish calendar schedules
+  description: Calculate upcoming dated events without modifying any devices.
+  fields:
+    days:
+      selector:
+        number:
+          min: 1
+          max: 90
+          mode: box
+    template:
+      selector:
+        object:
+calendar_save:
+  name: Save Jewish calendar template
+  description: Save a template without immediately programming devices.
+  fields:
+    template:
+      required: true
+      selector:
+        object:
+calendar_delete:
+  name: Delete Jewish calendar template
+  description: Remove a template; reconcile device rules at the next safe sync.
+  fields:
+    id:
+      required: true
+      selector:
+        text:
+calendar_settings:
+  name: Configure Jewish calendar schedules
+  description: Prefer the calendar settings panel for editing optional preferences.
+  fields:
+    enabled:
+      selector:
+        boolean:
+    diaspora:
+      selector:
+        boolean:
+    auto_sync:
+      selector:
+        boolean:
+    candle_offset:
+      selector:
+        number:
+          min: 0
+          max: 120
+          mode: box
+    havdalah_offset:
+      selector:
+        number:
+          min: 0
+          max: 180
+          mode: box
+    capacity:
+      selector:
+        number:
+          min: 1
+          max: 64
+          mode: box
+calendar_sync:
+  name: Program Jewish calendar schedules
+  description: Reconcile dated native rules when outside Shabbos and Yom Tov.
+calendar_acknowledge:
+  name: Acknowledge uncertain native write
+  description: Clear the safety block only after inspecting the actual native rules.
+  fields:
+    target:
+      required: true
+      selector:
+        text:

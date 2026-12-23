@@ -7,6 +7,9 @@ import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers.storage import Store
+from homeassistant.helpers.event import async_track_time_interval
+from datetime import timedelta
 from homeassistant.helpers import (area_registry as ar, config_validation as cv,
                                    device_registry as dr, floor_registry as fr,
                                    entity_registry as er)
@@ -14,6 +17,8 @@ from homeassistant.helpers import (area_registry as ar, config_validation as cv,
 from .backend import Backend, ScheduleError
 from .const import DAYS, DOMAIN
 from .discovery import discover_devices
+from .calendar_engine import CalendarEngine, target_key
+from .jewish import DAY_TYPES, REFERENCES
 
 _LOGGER = logging.getLogger(__name__)
 SCHEDULABLE_KINDS = {"plug", "wallswitch", "dimmer", "switch", "outlet", "fan"}
@@ -29,6 +34,37 @@ CHANGES = {vol.Optional("name"): vol.All(cv.string, vol.Length(min=1, max=64)),
 RULE_ID = {vol.Required("rule_id"): vol.All(cv.string, vol.Length(min=1))}
 CREATE = {key: value for key, value in CHANGES.items() if key.schema not in {"time", "turn_on"}}
 CREATE.update({vol.Required("time"): cv.string, vol.Required("turn_on"): cv.boolean})
+
+CALENDAR_TEMPLATE = vol.Schema({
+    **TARGET,
+    vol.Optional("id"): cv.string,
+    vol.Required("name"): vol.All(cv.string, vol.Length(min=1,max=64)),
+    vol.Required("day_type"): vol.In(DAY_TYPES),
+    vol.Required("days"): vol.All([vol.In(DAYS)],vol.Length(min=1,max=7)),
+    vol.Required("reference"): vol.In(REFERENCES),
+    vol.Optional("time"): cv.string,
+    vol.Optional("offset",default=0): vol.All(vol.Coerce(int),vol.Range(min=-720,max=720)),
+    vol.Optional("holiday"): cv.string,
+    vol.Required("turn_on"): cv.boolean,
+    vol.Optional("fade_seconds"): vol.All(vol.Coerce(float), vol.Range(min=0,max=3600)),
+    vol.Required("enabled"): cv.boolean,
+})
+CALENDAR_SCHEMAS = {
+    "calendar_get": vol.Schema({}),
+    "calendar_settings": vol.Schema({
+        vol.Optional("enabled"):cv.boolean, vol.Optional("diaspora"):cv.boolean,
+        vol.Optional("auto_sync"):cv.boolean,
+        vol.Optional("candle_offset"):vol.All(vol.Coerce(int),vol.Range(min=0,max=120)),
+        vol.Optional("havdalah_offset"):vol.All(vol.Coerce(int),vol.Range(min=0,max=180)),
+        vol.Optional("capacity"):vol.All(vol.Coerce(int),vol.Range(min=1,max=64)),
+    }),
+    "calendar_preview":vol.Schema({vol.Optional("template"): CALENDAR_TEMPLATE,
+                                  vol.Optional("days",default=14):vol.All(vol.Coerce(int),vol.Range(min=1,max=90))}),
+    "calendar_save":vol.Schema({vol.Required("template"):CALENDAR_TEMPLATE}),
+    "calendar_delete":vol.Schema({vol.Required("id"):cv.string}),
+    "calendar_sync":vol.Schema({}),
+    "calendar_acknowledge":vol.Schema({vol.Required("target"):cv.string}),
+}
 
 SCHEMAS = {
     "list_devices": vol.Schema({}),
@@ -159,6 +195,8 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
         action = call.service
         data = dict(call.data)
         try:
+            if action in CALENDAR_SCHEMAS:
+                return await state["calendar"].execute(action,data)
             if action == "list_devices":
                 registry = dr.async_get(hass)
                 areas, floors, entities = ar.async_get(hass), fr.async_get(hass), er.async_get(hass)
@@ -167,7 +205,12 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
                     lambda record, parent: device_location(record, parent, areas, floors, entities),
                     SCHEDULABLE_KINDS,
                 )
-            parent, device = resolve(hass, data.pop("device_id"), data.pop("outlet", None))
+            device_id, outlet = data.pop("device_id"), data.pop("outlet", None)
+            parent, device = resolve(hass, device_id, outlet)
+            if action in {"update","enable","disable","delete"}:
+                records = state["calendar"].data["owned"].get(target_key(device_id,outlet),{}).get("rules",{})
+                if any(r["id"] == data.get("rule_id") for r in records.values()):
+                    raise ScheduleError("Edit the corresponding Jewish calendar template instead of its generated native rule")
             if action == "create" and "days" not in data and "date" not in data:
                 data["days"] = list(DAYS)
             if action == "update" and set(data) == {"rule_id"}:
@@ -185,22 +228,33 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
         except Exception as exc:
             _LOGGER.debug("Native Kasa schedule operation failed (%s)", type(exc).__name__, exc_info=True)
             message = f"Native schedule {action} failed ({type(exc).__name__}): {exc}."
-            if action not in {"list", "list_devices", "next"}:
+            if action not in {"list", "list_devices", "next", "calendar_get", "calendar_preview"}:
                 message += " For writes, list schedules before retrying; the device may already have accepted the change."
             raise HomeAssistantError(message) from exc
 
-    for action, schema in SCHEMAS.items():
+    for action, schema in {**SCHEMAS, **CALENDAR_SCHEMAS}.items():
         hass.services.async_register(
             DOMAIN, action, handle, schema=schema,
-            supports_response=SupportsResponse.ONLY if action in {"list", "list_devices", "next"} else SupportsResponse.OPTIONAL,
+            supports_response=SupportsResponse.ONLY if action in {"list", "list_devices", "next"} or action in CALENDAR_SCHEMAS else SupportsResponse.OPTIONAL,
         )
     return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     from .panel import async_register
+    state = hass.data[DOMAIN]
+    if "calendar" not in state:
+        engine = CalendarEngine(hass, Store(hass, 1, f"{DOMAIN}.calendar"), resolve, make_backend, state["locks"])
+        await engine.load()
+        state["calendar"] = engine
+        async def periodic(now):
+            try:
+                await engine.auto_sync(now)
+            except Exception:
+                _LOGGER.exception("Calendar schedule reconciliation failed")
+        state["calendar_cancel"] = async_track_time_interval(hass,periodic,timedelta(hours=1))
     await async_register(hass)
-    hass.data[DOMAIN]["active"].add(entry.entry_id)
+    state["active"].add(entry.entry_id)
     return True
 
 
@@ -209,4 +263,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hass.data[DOMAIN]["active"].discard(entry.entry_id)
     if not hass.data[DOMAIN]["active"]:
         async_remove(hass)
+        state=hass.data[DOMAIN]
+        if cancel:=state.pop("calendar_cancel",None):
+            cancel()
+        state.pop("calendar",None)
     return True

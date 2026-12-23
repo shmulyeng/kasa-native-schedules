@@ -10,11 +10,11 @@ const {chromium} = require("playwright");
   try {
     const page=await browser.newPage({viewport:{width:1200,height:900}});
     const errors=[];page.on("pageerror",e=>errors.push(e.message));
-    await page.route("http://kasa.test/", route=>route.fulfill({contentType:"text/html",body:"<!doctype html><html><body style='margin:0;font-family:Arial'><kasa-schedules-panel-v0-4-4></kasa-schedules-panel-v0-4-4></body></html>"}));
+    await page.route("http://kasa.test/", route=>route.fulfill({contentType:"text/html",body:"<!doctype html><html><body style='margin:0;font-family:Arial'><kasa-schedules-panel-v0-4-5></kasa-schedules-panel-v0-4-5></body></html>"}));
     await page.goto("http://kasa.test/");
     await page.addScriptTag({type:"module",content:fs.readFileSync(path.join(__dirname,"../custom_components/kasa_schedule/frontend/panel.js"),"utf8")});
     await page.evaluate(async()=>{
-      await customElements.whenDefined("kasa-schedules-panel-v0-4-4");
+      await customElements.whenDefined("kasa-schedules-panel-v0-4-5");
       const friday={id:"fri-on",name:"Friday Lights",enable:1,repeat:1,wday:[0,0,0,0,0,1,0],smin:960,stime_opt:0,sact:1};
       const smart={id:"night",enable:true,mode:"repeat",week_day:127,s_type:"normal",s_min:1380,desired_states:{on:false}};
       const rules={a:[friday], b:[smart], c:[]};
@@ -27,7 +27,7 @@ const {chromium} = require("playwright");
       ];
       const calls=[];
       window.mockCalls=calls;
-      document.querySelector("kasa-schedules-panel-v0-4-4").hass={user:{id:"test-user"},callWS:async msg=>{
+      document.querySelector("kasa-schedules-panel-v0-4-5").hass={user:{id:"test-user"},callWS:async msg=>{
         calls.push(msg);
         const d=msg.service_data, action=msg.service;
         if(action==="list_devices")return {response:{devices}};
@@ -46,7 +46,26 @@ const {chromium} = require("playwright");
     assert.equal(await page.locator("article.device").count(),4);
     assert.equal(await page.getByText("Camera",{exact:true}).count(),0);
     assert.equal(await page.getByText("First Floor",{exact:true}).count(),1);
-    assert.equal(await page.getByText("Main Room",{exact:true}).count(),1);
+    assert.equal(await page.locator(".tile-room").getByText("Main Room",{exact:true}).count(),1);
+    const floor=page.getByRole("button",{name:/First Floor/});
+    const cols=()=>page.locator("#devices").evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(" ").length);
+    assert.ok(await cols()>=2,"desktop tile layout");
+    assert.equal(await floor.getAttribute("aria-expanded"),"true");
+    await floor.click();
+    assert.equal(await floor.getAttribute("aria-expanded"),"false");
+    assert.equal(await page.locator("article.device").count(),3);
+    await page.getByRole("button",{name:"Refresh all",exact:true}).click();
+    await page.getByRole("button",{name:"Refresh all",exact:true}).waitFor();
+    assert.equal(await floor.getAttribute("aria-expanded"),"false");
+    await floor.click();
+    assert.equal(await page.locator("article.device").count(),4);
+    // Confirm single-column layout and no horizontal overflow at mobile width.
+    await page.setViewportSize({width:390,height:844});
+    assert.equal(await cols(),1);
+    assert.equal(await page.locator(".room-heading").first().isVisible(),true);
+    assert.equal(await page.locator(".tile-room").first().isVisible(),false);
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);
+    await page.setViewportSize({width:1200,height:900});
     assert.equal(await page.getByText("4:00 PM",{exact:true}).count(),1);
     assert.equal(await page.getByText("11:00 PM",{exact:true}).count(),1);
     await page.getByRole("searchbox").fill("main");
@@ -74,14 +93,16 @@ const {chromium} = require("playwright");
     assert.equal(create.service_data.time,"19:00");
     assert.equal(calls.some(c=>c.service==="list"&&c.service_data.outlet===2),true);
     assert.equal(errors.length,0,errors.join(", "));
+    await page.getByRole("button",{name:/No floor assigned/}).click();
     // Cache remains available when a new panel instance mounts with discovery pending.
     await page.evaluate(()=>{
-      const old=document.querySelector("kasa-schedules-panel-v0-4-4"), original=old.hass;
-      const next=document.createElement("kasa-schedules-panel-v0-4-4");
+      const old=document.querySelector("kasa-schedules-panel-v0-4-5"), original=old.hass;
+      const next=document.createElement("kasa-schedules-panel-v0-4-5");
       old.replaceWith(next);
       next.hass={...original,callWS:msg=>msg.service==="list_devices"?new Promise(()=>{}):original.callWS(msg)};
     });
     await page.getByText("Friday Lights",{exact:true}).waitFor();
+    assert.equal(await page.getByRole("button",{name:/No floor assigned/}).getAttribute("aria-expanded"),"false");
     assert.equal(await page.getByText("Showing cached schedules · Refreshing in background",{exact:true}).count(),1);
     assert.equal(await page.getByRole("button",{name:"Disable",exact:true}).first().isEnabled(),true);
     await page.locator("article.device").filter({hasText:"Main Shul"}).getByRole("button",{name:"Edit",exact:true}).click();
