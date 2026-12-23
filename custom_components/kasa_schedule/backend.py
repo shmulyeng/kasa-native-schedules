@@ -1,0 +1,188 @@
+"""Native schedule adapters. Never emulate schedules on the HA server."""
+from copy import deepcopy
+from datetime import date, time
+from .const import DAYS
+
+
+class ScheduleError(Exception):
+    """A native schedule operation failed."""
+
+
+def minutes(value):
+    try:
+        t = time.fromisoformat(str(value))
+    except ValueError as exc:
+        raise ScheduleError("Time must be HH:MM or HH:MM:00") from exc
+    if t.second or t.microsecond or t.tzinfo:
+        raise ScheduleError("Native schedules require local whole-minute times")
+    return t.hour * 60 + t.minute
+
+
+def day_values(days):
+    if not days or any(day not in DAYS for day in days):
+        raise ScheduleError("Choose at least one valid weekday")
+    return [int(day in days) for day in DAYS]
+
+
+def find_rule(rules, rule_id):
+    for rule in rules:
+        if str(rule.get("id")) == rule_id:
+            return deepcopy(rule)
+    raise ScheduleError(f"Schedule ID not found: {rule_id}")
+
+
+def _bool(value):
+    return value in (True, 1, "1", "true")
+
+
+class Backend:
+    def __init__(self, rpc, smart=False, dimmer=False):
+        self.rpc = rpc
+        self.smart = smart
+        self.dimmer = dimmer
+
+    async def list(self):
+        if not self.smart:
+            result = await self.rpc("get_rules", {})
+            rules = result.get("rule_list")
+            if not isinstance(rules, list):
+                raise ScheduleError("Unexpected legacy rule list")
+            return {"protocol": "iot", "rules": rules,
+                    "scheduler_enabled": result.get("enable"),
+                    "count": len(rules)}
+        rules = []
+        for _ in range(128):
+            result = await self.rpc("get_schedule_rules", {"start_index": len(rules)})
+            page = result.get("rule_list")
+            if not isinstance(page, list):
+                raise ScheduleError("Unexpected SMART rule list")
+            rules.extend(page)
+            total = result.get("sum", result.get("total", len(rules)))
+            if len(rules) >= total:
+                return {"protocol": "smart", "rules": rules, "count": len(rules),
+                        "max_rules": result.get("schedule_rule_max_count")}
+            if not page:
+                raise ScheduleError("Incomplete SMART schedule pagination")
+        raise ScheduleError("Too many schedule pages")
+
+    def build(self, data, old=None):
+        rule = deepcopy(old) if old else {}
+        if not old:
+            if self.smart:
+                rule.update(enable=True, mode="repeat", s_type="normal", s_min=0,
+                            week_day=127, time_offset=0, desired_states={"on": False})
+            else:
+                rule.update(name="HA schedule", enable=1, repeat=1, wday=[1]*7,
+                            stime_opt=0, smin=0, sact=0, etime_opt=-1,
+                            emin=0, eact=-1, month=0, day=0, year=0,
+                            latitude=0, longitude=0, force=0)
+        if "enabled" in data:
+            rule["enable"] = data["enabled"] if self.smart else int(data["enabled"])
+        if "name" in data:
+            # SMART API does not universally accept a user-visible rule name.
+            if not self.smart or "name" in rule:
+                rule["name"] = data["name"]
+        if "time" in data:
+            value = minutes(data["time"])
+            if self.smart:
+                rule.update(s_type="normal", s_min=value, time_offset=0)
+            else:
+                rule.update(stime_opt=0, smin=value)
+                if "soffset" in rule:
+                    rule["soffset"] = 0
+        if "days" in data and "date" in data:
+            raise ScheduleError("Use either weekdays or a one-time date, not both")
+        if "days" in data:
+            days = day_values(data["days"])
+            if self.smart:
+                rule.update(mode="repeat", week_day=sum(v << i for i,v in enumerate(days)))
+            else:
+                rule.update(repeat=1, wday=days)
+            for key in ("year", "month", "day"):
+                if key in rule:
+                    rule[key] = 0
+        if "date" in data:
+            try:
+                d = date.fromisoformat(str(data["date"]))
+            except ValueError as exc:
+                raise ScheduleError("Use date YYYY-MM-DD") from exc
+            rule.update(year=d.year, month=d.month, day=d.day)
+            if self.smart:
+                rule.update(mode="once", week_day=0)
+            else:
+                rule.update(repeat=0, wday=[0]*7)
+        if "turn_on" in data:
+            on = data["turn_on"]
+            if self.smart:
+                if "s_action" in rule:
+                    rule["s_action"] = "on" if on else "off"
+                if "desired_states" in rule or "s_action" not in rule:
+                    rule.setdefault("desired_states", {})["on"] = on
+            elif self.dimmer or rule.get("sact") == 2 or "s_light" in rule:
+                # Dimmers may store light-state rules rather than relay actions.
+                rule["sact"] = 2
+                state = rule.setdefault("s_light", {"mode": "last_status"})
+                state["on_off"] = int(on)
+            else:
+                rule["sact"] = int(on)
+        return rule
+
+    async def execute(self, action, data):
+        if action == "list":
+            return await self.list()
+        if action == "next":
+            return await self.rpc("get_next_schedule_action" if self.smart else "get_next_action", {})
+        if action == "set_scheduler":
+            if self.smart:
+                raise ScheduleError("Global scheduler toggle is not standardized on SMART devices; enable individual rules instead")
+            result = await self.rpc("set_overall_enable", {"enable": int(data["enabled"])})
+            current = await self.list()
+            if current["scheduler_enabled"] is not None and _bool(current["scheduler_enabled"]) != data["enabled"]:
+                raise ScheduleError("Global scheduler state did not match the requested value")
+            return {"result": result, **current}
+        before = await self.list()
+        rules = before["rules"]
+        if action == "create":
+            rule = self.build(data)
+            if self.smart:
+                # Match older firmware's action format when existing rules demonstrate it.
+                if rules and "s_action" in rules[0] and "desired_states" not in rules[0]:
+                    rule["s_action"] = "on" if data["turn_on"] else "off"
+                    rule.pop("desired_states", None)
+            result = await self.rpc("add_schedule_rule" if self.smart else "add_rule", rule)
+            rule_id = result.get("id")
+            after = await self.list()
+            if not rule_id:
+                new_ids = {str(r.get("id")) for r in after["rules"]} - {str(r.get("id")) for r in rules}
+                if len(new_ids) != 1:
+                    raise ScheduleError("Create response could not be verified; list rules before retrying")
+                rule_id = new_ids.pop()
+            saved = find_rule(after["rules"], str(rule_id))
+            self.verify(saved, rule)
+            return {"id": str(rule_id), "rule": saved, "scheduler_enabled": after.get("scheduler_enabled")}
+        rule_id = data["rule_id"]
+        old = find_rule(rules, rule_id)
+        if action == "delete":
+            params = {"remove_all": False, "rule_list": [{"id": rule_id}]} if self.smart else {"id": rule_id}
+            await self.rpc("remove_schedule_rules" if self.smart else "delete_rule", params)
+            if any(str(r.get("id")) == rule_id for r in (await self.list())["rules"]):
+                raise ScheduleError("Deleted rule still exists")
+            return {"id": rule_id, "deleted": True}
+        if action in ("enable", "disable"):
+            data = {"enabled": action == "enable"}
+        rule = self.build(data, old)
+        await self.rpc("edit_schedule_rule" if self.smart else "edit_rule", rule)
+        saved = find_rule((await self.list())["rules"], rule_id)
+        self.verify(saved, rule)
+        return {"id": rule_id, "rule": saved}
+
+    def verify(self, actual, expected):
+        # Compare requested scheduling semantics, not firmware-added metadata.
+        keys = ("enable", "mode", "s_type", "s_min", "week_day", "year", "month", "day", "s_action") if self.smart else ("enable", "repeat", "wday", "stime_opt", "smin", "sact", "year", "month", "day")
+        for key in keys:
+            if key in expected and ((key not in actual and (key not in ("year", "month", "day") or expected[key] != 0)) or (key in actual and expected[key] != actual[key])):
+                raise ScheduleError(f"Read-back differs for {key}; check stored rule before retrying")
+        for state_key, on_key in (("desired_states", "on"), ("s_light", "on_off")):
+            if state_key in expected:
+                if expected[state_key].get(on_key) != actual.get(state_key, {}).get(on_key):
+                    raise ScheduleError("Read-back differs for power state")

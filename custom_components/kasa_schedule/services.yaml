@@ -1,0 +1,300 @@
+list_devices:
+  name: List TP-Link devices
+  description: Show configured devices and native outlet IDs.
+list:
+  name: List schedules
+  description: Read native schedules directly from a device.
+  fields:
+    device_id:
+      name: TP-Link device
+      description: Select the switch, plug, or individual outlet already configured
+        in TP-Link Smart Home.
+      required: true
+      selector:
+        device:
+          integration: tplink
+    outlet:
+      name: Outlet number
+      description: Optional 1-based outlet index; required when selecting a parent
+        multi-outlet device.
+      selector:
+        number:
+          min: 1
+          max: 32
+          mode: box
+next:
+  name: Next scheduled event
+  description: Read the next native action when supported.
+  fields:
+    device_id:
+      name: TP-Link device
+      description: Select the switch, plug, or individual outlet already configured
+        in TP-Link Smart Home.
+      required: true
+      selector:
+        device:
+          integration: tplink
+    outlet:
+      name: Outlet number
+      description: Optional 1-based outlet index; required when selecting a parent
+        multi-outlet device.
+      selector:
+        number:
+          min: 1
+          max: 32
+          mode: box
+create:
+  name: Create schedule
+  description: Store an ON/OFF event on the switch. Defaults to daily and enabled.
+  fields:
+    device_id:
+      name: TP-Link device
+      description: Select the switch, plug, or individual outlet already configured
+        in TP-Link Smart Home.
+      required: true
+      selector:
+        device:
+          integration: tplink
+    outlet:
+      name: Outlet number
+      description: Optional 1-based outlet index; required when selecting a parent
+        multi-outlet device.
+      selector:
+        number:
+          min: 1
+          max: 32
+          mode: box
+    name:
+      name: Name
+      description: Rule name (legacy models; SMART firmware may not store names).
+      selector:
+        text: {}
+    time:
+      name: Time
+      description: Local device time; whole minutes only.
+      selector:
+        time: {}
+      required: true
+    turn_on:
+      name: Turn on
+      description: True turns on; false turns off.
+      selector:
+        boolean: {}
+      required: true
+    days:
+      name: Weekdays
+      description: For recurring events. Leave date empty.
+      selector:
+        select:
+          multiple: true
+          options:
+          - label: Sunday
+            value: sun
+          - label: Monday
+            value: mon
+          - label: Tuesday
+            value: tue
+          - label: Wednesday
+            value: wed
+          - label: Thursday
+            value: thu
+          - label: Friday
+            value: fri
+          - label: Saturday
+            value: sat
+    date:
+      name: One-time date
+      description: Optional date for a one-time schedule, where supported. Do not
+        combine with weekdays.
+      selector:
+        text: {}
+      example: '2026-12-25'
+    enabled:
+      name: Enabled
+      description: Whether the rule is active.
+      selector:
+        boolean: {}
+update:
+  name: Update schedule
+  description: Update specified fields of an existing rule; leave remaining fields
+    unchanged.
+  fields:
+    device_id:
+      name: TP-Link device
+      description: Select the switch, plug, or individual outlet already configured
+        in TP-Link Smart Home.
+      required: true
+      selector:
+        device:
+          integration: tplink
+    outlet:
+      name: Outlet number
+      description: Optional 1-based outlet index; required when selecting a parent
+        multi-outlet device.
+      selector:
+        number:
+          min: 1
+          max: 32
+          mode: box
+    rule_id:
+      name: Rule ID
+      description: Device-assigned ID returned by List schedules.
+      required: true
+      selector:
+        text: {}
+    name:
+      name: Name
+      description: Rule name (legacy models; SMART firmware may not store names).
+      selector:
+        text: {}
+    time:
+      name: Time
+      description: Local device time; whole minutes only.
+      selector:
+        time: {}
+    turn_on:
+      name: Turn on
+      description: True turns on; false turns off.
+      selector:
+        boolean: {}
+    days:
+      name: Weekdays
+      description: For recurring events. Leave date empty.
+      selector:
+        select:
+          multiple: true
+          options:
+          - label: Sunday
+            value: sun
+          - label: Monday
+            value: mon
+          - label: Tuesday
+            value: tue
+          - label: Wednesday
+            value: wed
+          - label: Thursday
+            value: thu
+          - label: Friday
+            value: fri
+          - label: Saturday
+            value: sat
+    date:
+      name: One-time date
+      description: Optional date for a one-time schedule, where supported. Do not
+        combine with weekdays.
+      selector:
+        text: {}
+      example: '2026-12-25'
+    enabled:
+      name: Enabled
+      description: Whether the rule is active.
+      selector:
+        boolean: {}
+enable:
+  name: Enable rule
+  description: Enable one stored schedule.
+  fields:
+    device_id:
+      name: TP-Link device
+      description: Select the switch, plug, or individual outlet already configured
+        in TP-Link Smart Home.
+      required: true
+      selector:
+        device:
+          integration: tplink
+    outlet:
+      name: Outlet number
+      description: Optional 1-based outlet index; required when selecting a parent
+        multi-outlet device.
+      selector:
+        number:
+          min: 1
+          max: 32
+          mode: box
+    rule_id:
+      name: Rule ID
+      description: Device-assigned ID returned by List schedules.
+      required: true
+      selector:
+        text: {}
+disable:
+  name: Disable rule
+  description: Disable one stored schedule without deleting it.
+  fields:
+    device_id:
+      name: TP-Link device
+      description: Select the switch, plug, or individual outlet already configured
+        in TP-Link Smart Home.
+      required: true
+      selector:
+        device:
+          integration: tplink
+    outlet:
+      name: Outlet number
+      description: Optional 1-based outlet index; required when selecting a parent
+        multi-outlet device.
+      selector:
+        number:
+          min: 1
+          max: 32
+          mode: box
+    rule_id:
+      name: Rule ID
+      description: Device-assigned ID returned by List schedules.
+      required: true
+      selector:
+        text: {}
+delete:
+  name: Delete rule
+  description: Delete only the specified stored schedule.
+  fields:
+    device_id:
+      name: TP-Link device
+      description: Select the switch, plug, or individual outlet already configured
+        in TP-Link Smart Home.
+      required: true
+      selector:
+        device:
+          integration: tplink
+    outlet:
+      name: Outlet number
+      description: Optional 1-based outlet index; required when selecting a parent
+        multi-outlet device.
+      selector:
+        number:
+          min: 1
+          max: 32
+          mode: box
+    rule_id:
+      name: Rule ID
+      description: Device-assigned ID returned by List schedules.
+      required: true
+      selector:
+        text: {}
+set_scheduler:
+  name: Set global scheduler
+  description: Enable or disable the entire native scheduler (legacy devices only).
+  fields:
+    device_id:
+      name: TP-Link device
+      description: Select the switch, plug, or individual outlet already configured
+        in TP-Link Smart Home.
+      required: true
+      selector:
+        device:
+          integration: tplink
+    outlet:
+      name: Outlet number
+      description: Optional 1-based outlet index; required when selecting a parent
+        multi-outlet device.
+      selector:
+        number:
+          min: 1
+          max: 32
+          mode: box
+    enabled:
+      name: Enabled
+      description: Whether the rule is active.
+      selector:
+        boolean: {}
+      required: true

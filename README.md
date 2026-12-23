@@ -1,2 +1,160 @@
-# kasa-native-schedules
-Home Assistant Marketplace integration for managing native TP-Link Kasa switch and outlet schedules.
+# Kasa Native Schedules for Home Assistant
+Version 0.1.0 — experimental initial release
+
+Manage schedules stored inside TP-Link Kasa switches and outlets. This is a companion integration to the built-in **TP-Link Smart Home** integration, not a replacement. It uses that integration's already authenticated python-kasa device connection (including newer encrypted connections when supported by the installed Home Assistant version). No additional cloud account or credentials are collected.
+
+## Install from Home Assistant Marketplace
+
+[![Open in Home Assistant Marketplace](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=shmulyeng&repository=kasa-native-schedules&category=integration)
+
+On Home Assistant 2026.11 or later, go to **Settings → Marketplace → Add from link**. Paste `https://github.com/shmulyeng/kasa-native-schedules`, select Integration, and install. Connect your GitHub account if prompted. Then add **Kasa Native Schedules** under Settings → Devices & services.
+
+## Manual installation
+1. Add your switches and outlets to Home Assistant using **Settings → Devices & services → Add integration → TP-Link Smart Home**. Verify control works.
+2. Back up Home Assistant before installing custom integrations.
+3. Extract this archive. Copy its `custom_components/kasa_schedule` folder into your Home Assistant configuration directory, normally `/config/custom_components/kasa_schedule`. Retain all files including the translations folder. Do not copy over the built-in TP-Link integration.
+4. Restart Home Assistant.
+5. Go to **Settings → Devices & services → Add integration**, find **Kasa Native Schedules**, and add it once.
+6. Open **Developer tools → Actions**, search for **Kasa Native Schedules: List TP-Link devices**. This returns the HA device IDs, names, models, IP addresses, and outlet numbers.
+7. Run **List schedules** on one switch. Test a single disabled schedule before relying on this integration for unattended lighting.
+
+No schedule is automatically created, enabled, or changed upon installation.
+
+## Actions
+
+All actions accept `device_id` (the Home Assistant device registry ID, not the TP-Link device ID or entity name), except list_devices. Select a device using the UI. For strips with independently controllable sockets, select the individual outlet device; if the parent is selected, specify `outlet` (1 = first child, etc.). Run list_devices to check the IDs and order.
+
+| Action | Description |
+|---|---|
+| kasa_schedule.list_devices | Show all loaded TP-Link devices and child outlets (not a claim that every listed device supports scheduling). |
+| kasa_schedule.list | Read raw native rules, number of rules, and legacy global scheduler state when reported. |
+| kasa_schedule.create | Store a scheduled on/off event. Returns the rule ID and read-back rule. |
+| kasa_schedule.update | Modify selected fields by rule ID, retaining other fields. |
+| kasa_schedule.enable | Enable one existing rule. |
+| kasa_schedule.disable | Disable one existing rule. |
+| kasa_schedule.delete | Delete one specific rule; all other rules remain. |
+| kasa_schedule.next | Request next event if the firmware implements it. |
+| kasa_schedule.set_scheduler | Toggle entire legacy scheduler; SMART variants are not standardized. |
+
+Administrator access is required for interactive calls. Automations can run in the normal system context.
+
+### List rules
+Use Developer tools → Actions → YAML mode. Replace DEVICE_ID with the value returned by list_devices or selected by UI.
+```yaml
+action: kasa_schedule.list
+data:
+  device_id: DEVICE_ID
+```
+Read actions return a response. In scripts, supply a response_variable to capture it.
+
+### Create a disabled test rule (Friday at 4 PM)
+```yaml
+action: kasa_schedule.create
+data:
+  device_id: DEVICE_ID
+  name: Shabbos lights on
+  time: "16:00:00"
+  turn_on: true
+  days: [fri]
+  enabled: false
+```
+Check the Kasa app and List schedules afterwards. If intended, enable the rule using its returned ID.
+
+Weekly day identifiers: sun, mon, tue, wed, thu, fri, sat. With neither days nor date supplied, create defaults to every day; enabled defaults to true. Only whole-minute fixed local times are accepted.
+
+### Enable, update and delete
+```yaml
+action: kasa_schedule.enable
+data:
+  device_id: DEVICE_ID
+  rule_id: RULE_ID
+```
+```yaml
+action: kasa_schedule.update
+data:
+  device_id: DEVICE_ID
+  rule_id: RULE_ID
+  time: "16:30:00"
+```
+```yaml
+action: kasa_schedule.delete
+data:
+  device_id: DEVICE_ID
+  rule_id: RULE_ID
+```
+Use disable instead of enable to suspend a rule. On some SMART firmware the name field is not supported and is ignored on create. For a one-time event (firmware dependent), use date: "2027-01-01" instead of days. Test one-time rules on the actual hardware before use. Editing time converts a solar event to an ordinary fixed time; enabling/disabling without editing time preserves solar fields.
+
+### Example script: load two Friday rules
+```yaml
+alias: Upload Friday lights
+sequence:
+  - action: kasa_schedule.create
+    data:
+      device_id: DEVICE_ID
+      name: Friday on
+      time: "16:00:00"
+      turn_on: true
+      days: [fri]
+    response_variable: friday_on
+  - action: kasa_schedule.create
+    data:
+      device_id: DEVICE_ID
+      name: Friday off
+      time: "23:00:00"
+      turn_on: false
+      days: [fri]
+    response_variable: friday_off
+  - action: kasa_schedule.list
+    data:
+      device_id: DEVICE_ID
+    response_variable: current_rules
+```
+Do not run this example repeatedly without reconciling rule IDs: create always creates a new schedule. Save returned IDs and use update on subsequent runs. For zmanim-based schedules, compute the timestamp in the device's timezone, format it as HH:MM:00, and upload before Shabbos. The integration does not calculate zmanim or automatically change schedules.
+
+### Global scheduler state
+When the legacy list result has scheduler_enabled: 0, rules might not fire regardless of their individual enable status. After reviewing existing rules, explicitly enable the entire scheduler:
+```yaml
+action: kasa_schedule.set_scheduler
+data:
+  device_id: DEVICE_ID
+  enabled: true
+```
+This can activate other enabled rules as well. It is intentionally not done automatically.
+
+## Model support and verification
+The integration is designed for switch, dimmer, and socket device classes supported by the built-in TP-Link integration. It uses the legacy IOT schedule commands or SMART schedule commands according to the connected device, and routes child queries to the individual outlet. There is no universal native schedule protocol across all Kasa hardware and firmware. No specific model is guaranteed beyond testing on your hardware.
+
+- HS200 hardware 5.0 firmware 1.0.11: independently confirmed legacy local connectivity; native schedule write behavior is not physically tested by this project.
+- Legacy HS/KS wall switches and HS/KP/EP plugs: legacy adapter; firmware dependent.
+- Multi-socket outlets and strips such as HS300/KP400: individual outlets can be targeted; actual per-outlet schedule RPC support requires hardware testing. Parent-wide operations are intentionally rejected.
+- Newer SMART/KLAP/AES models: separate adapter for get_schedule_rules/add_schedule_rule/edit_schedule_rule/remove_schedule_rules; feature and authentication dependent. Older SMART action formats are inferred from existing rules when available. An empty device whose firmware requires the older format may reject creation.
+- Matter-only devices or models not connected successfully via the built-in TP-Link integration: unsupported.
+- TPAP or other unsupported encrypted firmware: requires compatible python-kasa support in the installed Home Assistant integration first.
+- Dimmer-specific brightness schedules: existing fields preserved during enable/disable; creating/editing on/off is best effort, not dedicated brightness scheduling.
+- Solar rules: existing solar rules can be listed and enabled/disabled with their original timing retained; no sunrise/sunset create selector is provided.
+- Global enable and next-action support differ across models.
+- Cameras, bulbs, hubs and non-switch products are out of scope.
+
+The built-in integration's runtime_data and python-kasa query interface are not stable public extension APIs; a Home Assistant update can require an integration update.
+
+### Reliability and troubleshooting
+Schedules are stored on the device. Home Assistant need not be running when the device executes them. Check the device clock, timezone and daylight saving handling. Following loss of electrical power, TP-Link devices may need network time synchronization before schedules function again. Device capacity is typically up to 32 schedules and can be lower on older firmware.
+
+Write actions read the rules before and after writing; they do not overwrite the entire schedule list. If a request times out or read-back returns an error, list schedules before retrying: the device may have already committed the write. No automatic retry is performed by this integration; the underlying library may retry some legacy requests. Keep a record of existing rules first and test with a non-critical light. Do not expose unauthenticated legacy device ports to the internet.
+
+Remove the add-on-style companion via Settings → Devices & services; delete only its custom_components/kasa_schedule directory and restart. Rules already written remain on the devices.
+
+## Validation
+```bash
+python -m unittest discover -s tests -v
+```
+The included tests simulate both protocols, CRUD, pagination, date validation, global toggle, verifying read-back and preservation of solar/brightness fields. Python syntax and all manifest/action/translation files were checked. Home Assistant Core and physical Kasa devices were not available in the development environment, so integration loading and hardware behavior are not validated. This is an initial beta, not a certified universal integration.
+
+## References
+- https://www.home-assistant.io/integrations/tplink/
+- https://contributors.home-assistant.io/core/integrations/actions/
+- https://github.com/home-assistant/core/tree/dev/homeassistant/components/tplink
+- https://github.com/python-kasa/python-kasa
+- https://github.com/softScheck/tplink-smartplug/blob/master/tplink-smarthome-commands.txt
+- https://pkg.go.dev/github.com/cB-Sigma/tplink
+- https://www.tp-link.com/us/support/faq/2463/
