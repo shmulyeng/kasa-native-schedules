@@ -1,5 +1,5 @@
 # Kasa Native Schedules for Home Assistant
-Version 0.4.10 — Compact action icons and deletion confirmations
+Version 0.4.11 — Erev Shabbos starts at civil Friday midnight
 
 ![Kasa Native Schedules icon](custom_components/kasa_schedule/brand/icon.png)
 
@@ -236,7 +236,9 @@ Use **+ Add schedule** on any device and choose **Jewish calendar**. Select any 
 
 The planner classifies the actual local execution time after applying offsets. Jewish calendar schedules enter holy days at configured candle lighting, leave holy days at configured Havdalah, and otherwise advance the Hebrew date at sunset. A Friday at 11 PM matches Shabbos, not Erev Shabbos; select Friday (or all weekdays) to include it. Saturday at 11 PM after Havdalah matches Motzei Shabbos. Adjacent holy days remain continuous, using the calendar's candle-lighting time to transition between them. A Friday that is Yom Tov matches Yom Tov and Erev Shabbos before Shabbos candle lighting. A rule matching multiple selected categories runs only once. Equal actions at the same instant are deduplicated; contradictory actions are reported before programming the affected device. Motzei means the evening following the end of the uninterrupted holy-day block. Erev Yom Tov precedes the first day of a Yom Tov block. Calendar Regular weekday excludes Erev, Shabbos, Yom Tov, Motzei and Chol Hamoed. Ordinary native Weekly and One-time date schedules are unchanged and use the civil calendar.
 
-**Upgrade note:** Review the upcoming preview and weekday selections before allowing a sync: existing calendar templates keep their IDs, actions, and selected days, but events near sunset, candle lighting, Havdalah, and offsets crossing midnight can now match a different day type. Reconciliation updates only calendar-owned instances when safe.
+**Erev Shabbos** starts at 12:00 a.m. local time on Friday and ends at Shabbos candle lighting. A Thursday evening does not match Erev Shabbos. Yom Tov can still overlap with Erev Shabbos on Friday.
+
+**Upgrade note:** Review the upcoming preview and weekday selections before allowing a sync. Existing templates keep their IDs, actions, and selected days. Reconciliation updates only calendar-owned instances when safe.
 
 The preview shows the next 14 days; previews do not change devices. Save a template, then use **Program devices** to reconcile dated one-time rules, or let the hourly automatic sync do it. A rolling 7-day programming horizon extends across consecutive holy days. The integration skips device writes during Shabbos/Yom Tov. Already programmed native rules can run without Home Assistant or internet access, provided the device clock and scheduler remain correct. Device clocks must use the same local timezone as the calendar. Check the programming status and actual stored rules before relying on the schedules. Device firmware support for dated rules and available slots varies; capacity is checked before programming, and native writes are not atomic.
 

@@ -148,6 +148,14 @@ class Calendar:
         # Civil-date classification includes potential Motzei, not actual Motzei.
         if not (today_holy and not next_holy and when >= boundary):
             labels -= {"motzei", "motzei_shabbos", "motzei_yom_tov"}
+        # Erev Shabbos starts at civil Friday midnight, even after the
+        # Hebrew date changes on Thursday evening.
+        if day.weekday() != 4 and "erev_shabbos" in labels:
+            labels.discard("erev_shabbos")
+            if "erev_yom_tov" not in labels:
+                labels.discard("erev")
+                if not labels & {"holy", "motzei", "chol_hamoed"}:
+                    labels.add("regular")
         return labels, holidays
 
     def at(self, day, rule):

@@ -5,6 +5,7 @@ from types import ModuleType, SimpleNamespace
 import sys
 import unittest
 from unittest.mock import AsyncMock, patch
+from zoneinfo import ZoneInfo
 from collections import defaultdict
 import asyncio
 import importlib.util
@@ -93,7 +94,9 @@ class TestJewish(unittest.TestCase):
         cal=FakeCalendar()
         def labels(day,h,m=0):
             return cal.classify_at(datetime(2027,4,day,h,m,tzinfo=timezone.utc))[0]
-        self.assertIn("erev_shabbos",labels(15,23)) # Thursday evening
+        self.assertIn("regular",labels(15,23))
+        self.assertNotIn("erev_shabbos",labels(15,23,59))
+        self.assertIn("erev_shabbos",labels(16,0))
         self.assertIn("erev_shabbos",labels(16,16,11))
         self.assertIn("shabbos",labels(16,16,12))
         self.assertNotIn("erev_shabbos",labels(16,23))
@@ -106,6 +109,29 @@ class TestJewish(unittest.TestCase):
         changed=FakeCalendar(candle=30,havdalah=90)
         self.assertIn("shabbos",changed.classify_at(datetime(2027,4,16,16,5,tzinfo=timezone.utc))[0])
         self.assertIn("shabbos",changed.classify_at(datetime(2027,4,17,17,45,tzinfo=timezone.utc))[0])
+
+    def test_erev_shabbos_starts_at_local_friday_midnight(self):
+        cal=FakeCalendar()
+        cal.zone=ZoneInfo("America/New_York")
+        before=datetime(2027,4,16,3,59,tzinfo=timezone.utc)
+        self.assertNotIn("erev",cal.classify_at(before)[0])
+        self.assertIn("regular",cal.classify_at(before)[0])
+        self.assertIn("erev_shabbos",cal.classify_at(before+timedelta(minutes=1))[0])
+        rules=[{**template("thursday","erev_shabbos",["thu","fri"]),"time":"22:00"},
+               {**template("midnight","erev_shabbos",["thu","fri"]),"time":"00:00"}]
+        events=plan(cal,rules,before-timedelta(hours=3),2)["events"]
+        self.assertEqual([(event["name"],event["date"]) for event in events],
+                         [("midnight","2027-04-16")])
+
+    def test_thursday_night_keeps_yom_tov_classification(self):
+        cal=FakeCalendar([date(2027,4,23)])
+        thursday=datetime(2027,4,22,23,tzinfo=timezone.utc)
+        labels=cal.classify_at(thursday)[0]
+        self.assertIn("yom_tov",labels)
+        self.assertNotIn("regular",labels)
+        self.assertNotIn("erev_shabbos",labels)
+        self.assertTrue({"yom_tov","erev_shabbos"} <=
+                        cal.classify_at(thursday+timedelta(hours=1))[0])
 
     def test_fixed_friday_night_and_saturday_night(self):
         start=datetime(2027,4,16,tzinfo=timezone.utc)
