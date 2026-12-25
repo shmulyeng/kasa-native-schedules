@@ -1,5 +1,5 @@
 /* Kasa Native Schedules — no external JS or CSS dependencies. */
-const PANEL_VERSION = "0.4.12";
+const PANEL_VERSION = "0.5.0";
 const PANEL_ELEMENT = "kasa-schedules-panel-v"+PANEL_VERSION.replaceAll(".","-");
 const DAYS = ["sun","mon","tue","wed","thu","fri","sat"];
 const LABELS = ["S","M","T","W","T","F","S"];
@@ -83,8 +83,8 @@ function holidayPicker(id,selected="",diaspora=true){
   return `<label for="${esc(id)}">Jewish holiday</label><select id="${esc(id)}" name="holiday"><option value="" ${selected?"":"selected"} disabled>Choose a holiday</option>${selected&&!known?option([selected,"Saved holiday: "+holidayLabel(selected)+" (not in current options)"]):""}${groups.map(([label,items])=>`<optgroup label="${esc(label)}">${items.map(option).join("")}</optgroup>`).join("")}</select>`;
 }
 const calendarTypeLabel=t=>calendarTypes(t).map(v=>v==="holiday"&&t?.holiday?holidayLabel(t.holiday):CAL_TYPES[v]||v).join(" · ");
-const calendarTypePicker=(types=[])=>{
-  const option=k=>`<label class="cal-day-option"><input type="checkbox" name="day_types" value="${esc(k)}" ${types.includes(k)?"checked":""}><span>${esc(CAL_TYPES[k])}</span></label>`;
+const calendarTypePicker=(types=[],name="day_types")=>{
+  const option=k=>`<label class="cal-day-option"><input type="checkbox" name="${esc(name)}" value="${esc(k)}" ${types.includes(k)?"checked":""}><span>${esc(CAL_TYPES[k])}</span></label>`;
   const extra=Object.keys(CAL_TYPES).filter(k=>!PRIMARY_CAL_TYPES.includes(k));
   return `<fieldset class="field fieldset cal-type-picker"><legend>Calendar day types</legend><div class="cal-day-grid">${PRIMARY_CAL_TYPES.map(option).join("")}</div><details class="cal-other-types" ${extra.some(k=>types.includes(k))?"open":""}><summary>Other day types</summary><div class="cal-day-grid">${extra.map(option).join("")}</div></details><div class="muted">Select any number. Matches use candle lighting and Havdalah, not midnight. Overlapping types run once.</div></fieldset>`;
 };
@@ -236,6 +236,20 @@ button.icon-button.danger:hover:not(:disabled) {background:color-mix(in srgb,var
 .scheduler-warning {padding:12px 0;color:var(--warning-color,#a66b00);font-size:13px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;}
 dialog {border:1px solid var(--divider-color,#ddd);border-radius:16px;background:var(--card-background-color,#fff);color:var(--primary-text-color,#18202a);width:min(495px,calc(100vw - 28px));padding:22px;box-shadow:0 15px 50px #0003;}
 dialog .copy-target-list {display:grid;gap:6px;max-height:300px;overflow:auto;padding:2px;}
+.schedule-targets {border:1px solid var(--divider-color,#d6d9df);border-radius:10px;padding:10px 12px;}
+.schedule-targets summary {cursor:pointer;font-weight:600;}
+.schedule-targets .target-search {width:100%;margin:10px 0;}
+.schedule-targets .copy-target-list {max-height:240px;}
+.target-group {font-size:12px;font-weight:650;color:var(--secondary-text-color,#687281);padding:6px 3px 2px;}
+.plan-edge {border:1px solid var(--divider-color,#d6d9df);border-radius:12px;padding:12px;min-width:0;display:grid;gap:12px;}
+.plan-edge legend{padding:0 5px;font-size:15px;font-weight:650;}
+.shared-plans {margin-bottom:18px;}
+.shared-plan-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr));gap:10px;}
+.shared-plan {padding:12px;border:1px solid var(--divider-color,#d6d9df);border-radius:10px;min-width:0;}
+.shared-plan h4 {margin:0;overflow-wrap:anywhere;}
+.shared-plan .row-controls {margin-top:10px;}
+.fade-warning {color:var(--warning-color,#996300);background:color-mix(in srgb,var(--warning-color,#996300) 8%,var(--card-background-color,#fff));border:1px solid color-mix(in srgb,var(--warning-color,#996300) 35%,transparent);border-radius:9px;padding:10px;font-size:13px;overflow-wrap:anywhere;}
+
 .copy-target {display:flex;align-items:center;gap:10px;padding:10px;border:1px solid var(--divider-color,#dadde2);border-radius:8px;cursor:pointer;min-width:0;}
 .copy-target:has(input:checked){border-color:var(--primary-color,#0288d1);background:color-mix(in srgb,var(--primary-color,#0288d1) 10%,transparent);}
 .copy-target input{flex:none;accent-color:var(--primary-color,#0288d1);width:18px;height:18px;}
@@ -336,15 +350,15 @@ class KasaSchedulesPanel extends HTMLElement {
         if(gen!==this.generation||this.calendarBusy)return;
         this.calendarPreview=preview;
       }else if(!state.settings.enabled)this.calendarPreview=null;
-      if(gen===this.generation){this.calendarError="";this.renderCalendar();this.renderList();}
-    }catch(e){if(gen===this.generation){this.calendarError=this.errorText(e);this.renderCalendar();this.renderList();}}
+      if(gen===this.generation){this.calendarError="";this.renderCalendar();this.renderSharedPlans();this.renderList();}
+    }catch(e){if(gen===this.generation){this.calendarError=this.errorText(e);this.renderCalendar();this.renderSharedPlans();this.renderList();}}
   }
   calendarTarget(t){return this.devices.find(d=>d.device_id===t.device_id&&(d.outlet??null)===(t.outlet??null));}
   calendarName(t){const d=this.calendarTarget(t);return d?this.deviceName(d):"Unavailable device";}
   calendarSummary(t){return calendarTypeLabel(t)+" · "+(t.reference==="fixed"?prettyClock(t.time):((t.offset?Math.abs(t.offset)+" min "+(t.offset<0?"before ":"after "):"")+(CAL_REFS[t.reference]||t.reference)))}
   isManaged(d,r){
     const k=d.device_id+":"+(d.outlet??"");
-    return Object.values(this.calendarState?.owned?.[k]?.rules||{}).some(v=>String(v.id)===String(r.id));
+    return this.sharedNative(d,r)||Object.values(this.calendarState?.owned?.[k]?.rules||{}).some(v=>String(v.id)===String(r.id));
   }
   calendarRows(preview,limit=100){
     if(!preview)return '<div class="muted">Select Preview to calculate upcoming actions.</div>';
@@ -353,7 +367,7 @@ class KasaSchedulesPanel extends HTMLElement {
   }
   calendarEnabled(){return !!this.calendarState?.settings?.enabled;}
   templatesFor(d){return this.calendarEnabled()?(this.calendarState.templates||[]).filter(t=>t.device_id===d.device_id&&(t.outlet??null)===(d.outlet??null)):[];}
-  nativeRulesFor(d,s){return (s.rules||[]).filter(r=>!this.calendarEnabled()||!this.isManaged(d,r));}
+  nativeRulesFor(d,s){return (s.rules||[]).filter(r=>!this.sharedNative(d,r)&&(!this.calendarEnabled()||!this.isManaged(d,r)));}
   renderCalendar(){
     const pane=this.shadowRoot?.querySelector("#calendar-pane");if(!pane)return;
     const state=this.calendarState, settings=state?.settings, enabled=this.calendarEnabled();
@@ -436,9 +450,9 @@ class KasaSchedulesPanel extends HTMLElement {
         try{this.calendarPreview=await this.rpc("calendar_preview",{days:14});}
         catch(e){this.calendarError="Saved, but preview failed: "+this.errorText(e);}
       }else this.calendarPreview=null;
-      if(action==="calendar_sync")await this.refreshAll();
+      if(action==="calendar_sync"||action.startsWith("plan_"))await this.refreshAll();
     }catch(e){this.calendarError=this.errorText(e);throw e;}
-    finally{this.calendarBusy=false;this.renderCalendar();this.renderList();}
+    finally{this.calendarBusy=false;this.renderCalendar();this.renderSharedPlans();this.renderList();}
   }
   async rpc(service,data={}) {
     if(!this._hass) throw new Error("Home Assistant not connected");
@@ -503,11 +517,149 @@ class KasaSchedulesPanel extends HTMLElement {
     if(isCurrent())this.render();
   }
   deviceName(d){return d.parent_alias && d.parent_alias!==d.alias ? d.parent_alias+" · "+(d.alias||"Outlet "+d.outlet) : d.alias||d.model||"Unnamed device";}
+  fadeCapability(d){
+    const state=this.data.get(this.id(d));
+    return state?.error||typeof state?.supports_fade!=="boolean"?"unknown":state.supports_fade?"supported":"unsupported";
+  }
+  targetPicker(selected=[]){
+    const selectedIds=new Set(selected.map(d=>this.id(d)));
+    const available=this.devices.filter(d=>d.device_id&&d.schedulable!==false);
+    const groups=groupDevices([...available,...selected.filter(d=>!available.some(x=>this.id(x)===this.id(d)))],d=>this.deviceName(d));
+    return `<details class="schedule-targets field"><summary>Devices · <span class="target-count">${selectedIds.size} selected</span></summary>
+      <input class="target-search" type="search" aria-label="Find schedule devices" placeholder="Search device, floor or room">
+      <div class="copy-target-list" role="group" aria-label="Schedule devices">${groups.flatMap(f=>f.rooms.map(r=>
+        `<div class="target-group">${esc(f.name)} · ${esc(r.name)}</div>`+r.devices.map(d=>{
+          const cap=this.fadeCapability(d), label=cap==="supported"?"Fade supported":cap==="unsupported"?"No scheduled fade":"Fade support unknown";
+          return `<label class="copy-target" data-search="${esc([this.deviceName(d),d.model,f.name,r.name].filter(Boolean).join(" ").toLowerCase())}"><input type="checkbox" name="schedule_device" value="${esc(this.id(d))}" ${selectedIds.has(this.id(d))?"checked":""}><span><strong>${esc(this.deviceName(d))}</strong><div class="muted">${esc(d.model||"")} · ${label}</div></span></label>`;
+        }).join("")
+      )).join("")}</div></details>`;
+  }
+  selectedScheduleDevices(form){
+    const keys=new FormData(form).getAll("schedule_device");
+    return [...new Set(keys)].map(id=>this.devices.find(d=>this.id(d)===id&&d.schedulable!==false));
+  }
+  updateTargetFade(form){
+    const picker=form.querySelector(".schedule-targets");if(!picker)return;
+    const devices=this.selectedScheduleDevices(form).filter(Boolean);
+    picker.querySelector(".target-count").textContent=devices.length+" selected";
+    const supported=devices.filter(d=>this.fadeCapability(d)==="supported"),other=devices.filter(d=>this.fadeCapability(d)!=="supported");
+    const warning=form.querySelector(".fade-warning");
+    for(const field of form.querySelectorAll(".multi-fade")){const select=field.querySelector("select");field.hidden=!supported.length&&!select.value;
+      const one=select.querySelector('option[value="1"]');if(one){one.disabled=supported.some(d=>this.data.get(this.id(d))?.fade_format==="s_dimmer");if(one.disabled&&select.value==="1")select.value="0";}}
+    if(warning){
+      warning.hidden=!other.length;
+      warning.textContent=other.length?(supported.length?"Fade will be applied only to compatible devices. ":"Scheduled fade is unavailable or unverified. ")+
+        "Device default will be used on: "+other.map(d=>this.deviceName(d)+(this.fadeCapability(d)==="unknown"?" (not verified)":"")).join(", ")+".":"";
+    }
+  }
+  sharedFor(d){
+    return (this.calendarState?.plans||[]).filter(p=>p.targets.some(t=>t.device_id===d.device_id&&(t.outlet??null)===(d.outlet??null)));
+  }
+  sharedNative(d,r){
+    return Object.values(this.calendarState?.plan_native||{}).some(records=>Object.values(records).some(x=>x.target.device_id===d.device_id&&(x.target.outlet??null)===(d.outlet??null)&&String(x.id)===String(r.id)));
+  }
+  actionSummary(a){
+    return (a.turn_on?"ON":"OFF")+" · "+(a.mode==="calendar"?this.calendarSummary(a):prettyClock(a.time)+" · "+(a.mode==="once"?prettyDate(a.date):a.days.map(d=>FULL_DAYS[DAYS.indexOf(d)].slice(0,3)).join(", ")))+(a.fade_seconds!=null?" · Fade "+fadeLabel(a.fade_seconds):"");
+  }
+  planEdge(a,i){
+    const modes={weekly:"Standard weekly",once:"One-time date",...(this.calendarEnabled()||a.mode==="calendar"?{calendar:"Jewish calendar"}:{})};
+    const opts=(items,value)=>Object.entries(items).map(([k,v])=>`<option value="${esc(k)}" ${k===value?"selected":""}>${esc(v)}</option>`).join("");
+    return `<fieldset class="plan-edge" data-edge="${i}"><legend>Action ${i+1}</legend>
+      <div class="field"><label for="edge-power-${i}">Action ${i+1} power</label><select id="edge-power-${i}" name="edge-power">${opts({on:"Turn ON",off:"Turn OFF"},a.turn_on?"on":"off")}</select></div>
+      <div class="field"><label for="edge-mode-${i}">Action ${i+1} schedule type</label><select id="edge-mode-${i}" name="edge-mode">${opts(modes,a.mode)}</select></div>
+      <div class="edge-calendar" hidden>${calendarTypePicker(a.day_types||["erev_shabbos"],"edge-day-types")}
+      <div class="field edge-holiday" hidden>${holidayPicker("edge-holiday-"+i,a.holiday||"",this.calendarState?.settings?.diaspora)}</div>
+      <div class="field"><label for="edge-reference-${i}">Time reference</label><select id="edge-reference-${i}" name="edge-reference">${opts(CAL_REFS,a.reference||"fixed")}</select></div></div>
+      <div class="field edge-time"><label for="edge-time-${i}">Local time</label><input id="edge-time-${i}" name="edge-time" type="time" value="${esc(a.time||"18:00")}"></div>
+      <div class="field edge-offset" hidden><label for="edge-offset-${i}">Offset (minutes)</label><div style="display:flex;gap:8px"><input id="edge-offset-${i}" name="edge-offset" type="number" min="0" max="720" value="${Math.abs(a.offset||0)}" style="flex:1"><select name="edge-direction">${opts({"-1":"Before","1":"After"},a.offset<0?"-1":"1")}</select></div></div>
+      <div class="field edge-date" hidden><label for="edge-date-${i}">Local date</label><input id="edge-date-${i}" name="edge-date" type="date" value="${esc(a.date||"")}"></div>
+      <fieldset class="field fieldset edge-week"><legend>Weekdays</legend><div class="week">${DAYS.map((d,j)=>`<label title="${FULL_DAYS[j]}"><input aria-label="Action ${i+1} ${FULL_DAYS[j]}" type="checkbox" name="edge-days" value="${d}" ${(a.days||DAYS).includes(d)?"checked":""}><span>${LABELS[j]}</span></label>`).join("")}</div></fieldset>
+      <div class="field multi-fade"><label for="edge-fade-${i}">Action ${i+1} fade rate</label><select id="edge-fade-${i}" name="edge-fade"><option value="">Device default</option>${FADE_PRESETS.map(v=>`<option value="${v}" ${v===a.fade_seconds?"selected":""}>${fadeLabel(v)}</option>`).join("")}</select></div>
+    </fieldset>`;
+  }
+  openPlanEditor(p=null,d=null){
+    this.planEditing=p;
+    const selected=p?p.targets.map(t=>this.calendarTarget(t)||{...t,alias:"Unavailable device "+t.device_id}):d?[d]:[];
+    const actions=p?.actions||[{mode:"weekly",turn_on:true,time:"18:00",days:[...DAYS]},{mode:"weekly",turn_on:false,time:"23:00",days:[...DAYS]}];
+    const dialog=this.shadowRoot.querySelector("dialog");
+    dialog.innerHTML=`<h3>${p?.id?"Edit":"New"} schedule template</h3><form id="plan-editor">
+      <div class="field"><label for="plan-name">Schedule name</label><input id="plan-name" name="name" required maxlength="64" value="${esc(p?.name||"")}" placeholder="Evening lights"></div>
+      ${this.targetPicker(selected)}<div class="fade-warning" role="status" hidden></div>
+      <div class="field"><label for="plan-timing">Timing</label><select id="plan-timing" name="timing"><option value="two" ${actions.length===2?"selected":""}>Two actions (On and Off)</option><option value="one" ${actions.length===1?"selected":""}>One action</option></select></div>
+      ${this.planEdge(actions[0],0)}${this.planEdge(actions[1]||{mode:"weekly",turn_on:!actions[0].turn_on,time:"23:00",days:DAYS},1)}
+      <label class="check"><input name="enabled" type="checkbox" ${p?.enabled?"checked":""}>Enabled</label>
+      <div class="muted">Standard rules use civil weekdays. Jewish calendar actions use configured candle lighting and Havdalah. Actions run independently, including when their days overlap.</div>
+      <div class="muted">Weekly and dated rules are stored on devices immediately; Jewish calendar actions program at the next safe sync. Edits apply to all selected devices.</div>
+      <div id="form-error" class="danger" role="alert"></div><button type="button" data-action="plan-preview">Preview next 14 days</button><div class="cal-preview-draft"></div>
+      <div class="actions"><button type="button" data-action="close">Cancel</button><button class="primary" type="submit">Save template</button></div></form>`;
+    this.updatePlanEditor(dialog.querySelector("form"));
+    dialog.querySelector(".schedule-targets").open=true;
+    dialog.showModal();
+  }
+  updatePlanEditor(f){
+    const two=f.elements.timing.value==="two";
+    const edges=[...f.querySelectorAll(".plan-edge")];
+    edges[1].hidden=!two;
+    if(two)edges[1].querySelector('[name="edge-power"]').value=edges[0].querySelector('[name="edge-power"]').value==="on"?"off":"on";
+    edges[1].querySelector('[name="edge-power"]').disabled=two;
+    for(const edge of edges){
+      const mode=edge.querySelector('[name="edge-mode"]').value,cal=mode==="calendar",fixed=!cal||edge.querySelector('[name="edge-reference"]').value==="fixed";
+      edge.querySelector(".edge-calendar").hidden=!cal;
+      edge.querySelector(".edge-holiday").hidden=!cal||!edge.querySelector('[name="edge-day-types"][value="holiday"]').checked;
+      edge.querySelector(".edge-time").hidden=!fixed;
+      edge.querySelector(".edge-offset").hidden=fixed;
+      edge.querySelector(".edge-date").hidden=mode!=="once";
+      edge.querySelector(".edge-week").hidden=mode==="once";
+    }
+    this.updateTargetFade(f);
+    f.querySelector(".cal-preview-draft").innerHTML="";
+  }
+  planDraft(f){
+    const fd=new FormData(f),name=String(fd.get("name")||"").trim(),devices=this.selectedScheduleDevices(f);
+    if(!name||!devices.length||devices.some(d=>!d))throw Error("Enter a name and select available devices");
+    const actions=[...f.querySelectorAll(".plan-edge")].filter(e=>!e.hidden).map(e=>{
+      const value=k=>e.querySelector('[name="'+k+'"]').value,checked=k=>[...e.querySelectorAll('[name="'+k+'"]:checked')].map(el=>el.value);
+      const mode=value("edge-mode"),reference=value("edge-reference"),a={mode,turn_on:value("edge-power")==="on"};
+      if(mode!=="calendar"||reference==="fixed"){a.time=value("edge-time");if(!a.time)throw Error("Choose a local time for each action");}
+      if(mode==="once"){a.date=value("edge-date");if(!a.date)throw Error("Choose a local date");}
+      else{a.days=checked("edge-days");if(!a.days.length)throw Error("Select at least one weekday for each action");}
+      if(mode==="calendar"){
+        if(!this.calendarEnabled())throw Error("Enable Jewish calendar scheduling, or choose a standard action");
+        a.reference=reference;a.offset=reference==="fixed"?0:Number(value("edge-offset"))*Number(value("edge-direction"));
+        if(!Number.isInteger(a.offset)||Math.abs(a.offset)>720)throw Error("Offset must be within 720 minutes");
+        a.day_types=checked("edge-day-types");if(!a.day_types.length)throw Error("Select at least one Jewish day type");
+        if(a.day_types.includes("holiday")){a.holiday=value("holiday");if(!a.holiday)throw Error("Choose a Jewish holiday");}
+      }
+      if(value("edge-fade")!=="")a.fade_seconds=Number(value("edge-fade"));
+      return a;
+    });
+    return {name,targets:devices.map(d=>this.target(d)),actions,enabled:fd.has("enabled"),...(this.planEditing?.id?{id:this.planEditing.id}:{})};
+  }
+  renderSharedPlans(){
+    const pane=this.shadowRoot?.querySelector("#shared-plans");if(!pane)return;
+    const plans=this.calendarState?.plans||[];
+    const markup=`<div class="cal-card"><div class="cal-card-head"><div><h3>Schedule templates</h3><span class="muted">Shared rules for switches and outlets</span></div><button type="button" class="primary" data-action="plan-new" ${this.calendarBusy||!this.devices.length?"disabled":""}>+ New template</button></div>
+      <div class="shared-plan-grid">${plans.map(p=>{
+        const attrs=`data-plan="${esc(p.id)}" ${this.calendarBusy?"disabled":""}`,pending=(this.calendarState.plan_pending||[]).includes(p.id),status=this.calendarState.plan_status?.[p.id]||"";
+        const omitted=p.actions.some(a=>a.fade_seconds!=null)?p.targets.filter(t=>!(p.fade_targets||[]).includes(t.device_id+":"+(t.outlet??""))):[];
+        return `<article class="shared-plan"><div class="cal-card-head"><h4>${esc(p.name)}</h4><span class="status ${p.enabled?"good":""}">${p.deleting?"Removing":p.enabled?"Enabled":"Disabled"}</span></div>
+          <div class="cal-short">${esc(p.targets.map(t=>this.calendarName(t)).join(", "))}</div>
+          ${p.actions.map(a=>`<div class="cal-row">${esc(this.actionSummary(a))}</div>`).join("")}
+          ${omitted.length?`<div class="fade-warning">Device default fade: ${esc(omitted.map(t=>this.calendarName(t)).join(", "))}</div>`:""}
+          ${status?`<div class="cal-short ${status.startsWith("Partially")?"danger":""}">${esc(status)}</div>`:""}
+          <div class="row-controls">${!p.deleting&&!pending?iconButton("plan-toggle",p.enabled?"Disable template":"Enable template",p.enabled?"pause":"play",attrs)+iconButton("plan-edit","Edit template","edit",attrs)+iconButton("plan-copy","Copy template","copy",attrs):""}${!p.deleting&&!pending?iconButton("plan-delete","Delete template","trash",attrs,"danger"):""}
+          ${pending?`<button data-action="plan-ack" ${attrs}>Acknowledge inspected rules</button>`:""}${!pending&&(p.deleting||status.startsWith("Partially")||status==="Programming")?`<button data-action="plan-retry" ${attrs}>Retry programming</button>`:""}</div></article>`;
+      }).join("")}</div></div>`;
+    if(pane._markup!==markup){pane.innerHTML=markup;pane._markup=markup;}
+  }
   input(e){if(e.target.id==="search"){this.search=e.target.value;this.renderList();}
-    if(e.target.id==="copy-search"){const q=e.target.value.trim().toLowerCase();for(const row of e.target.form.querySelectorAll(".copy-target"))row.hidden=!row.dataset.search.includes(q);}
+    if(e.target.id==="copy-search"||e.target.classList?.contains("target-search")){const q=e.target.value.trim().toLowerCase();for(const row of e.target.form.querySelectorAll(".copy-target"))row.hidden=!row.dataset.search.includes(q);}
+
   }
   change(e){
     if(e.target.id==="filter"){this.filter=e.target.value;this.renderList();}
+    if(e.target.form?.id==="plan-editor"){this.updatePlanEditor(e.target.form);return;}
+    if(e.target.name==="schedule_device"&&e.target.form)this.updateTargetFade(e.target.form);
     if(e.target.name==="day_types"&&e.target.form){const f=e.target.form,field=f.querySelector(".cal-holiday, .calendar-holiday");if(field)field.hidden=!new FormData(f).getAll("day_types").includes("holiday");}
     if(e.target.name==="reference"&&e.target.form?.id==="calendar-editor"){e.target.form.querySelector(".cal-fixed").hidden=e.target.value!=="fixed";e.target.form.querySelector(".cal-offset").hidden=e.target.value==="fixed";}
     if(e.target.name==="mode"){this.updateEditorMode(e.target.form);}
@@ -536,6 +688,25 @@ class KasaSchedulesPanel extends HTMLElement {
     if(action==="refresh-all"){await Promise.all([this.refreshAll(),this.loadCalendar(true)]);return;}
     if(action==="close"){this.shadowRoot.querySelector("dialog")?.close();return;}
     if(action==="toggle-floor"){this.toggleFloor(b.dataset.floor);return;}
+    if(action==="plan-new"){const dialog=this.shadowRoot.querySelector("dialog");if(dialog.open)dialog.close();this.openPlanEditor(null,this.deviceFrom(b));return;}
+    if(action==="plan-edit"){const p=this.calendarState?.plans?.find(p=>p.id===b.dataset.plan);if(p)this.openPlanEditor(p);return;}
+    if(action==="plan-copy"){const p=this.calendarState?.plans?.find(p=>p.id===b.dataset.plan);if(p){const copy={...p,name:(p.name+" copy").slice(0,64)};delete copy.id;this.openPlanEditor(copy);}return;}
+    if(action==="plan-toggle"){const p=this.calendarState?.plans?.find(p=>p.id===b.dataset.plan);if(p){try{await this.calendarAction("plan_save",{plan:{id:p.id,name:p.name,targets:p.targets,actions:p.actions,enabled:!p.enabled}});}catch(e){this.error=this.errorText(e);this.render();}}return;}
+
+    if(action==="plan-delete"){const p=this.calendarState?.plans?.find(p=>p.id===b.dataset.plan);if(p){
+      const dialog=this.shadowRoot.querySelector("dialog");
+      dialog.innerHTML=`<h3>Delete shared template?</h3><p>Remove <strong>${esc(p.name)}</strong> from all ${p.targets.length} assigned devices? Other schedules are not affected.</p><div class="actions"><button data-action="close" autofocus>Cancel</button><button class="danger" data-action="plan-confirm-delete" data-plan="${esc(p.id)}">Delete template</button></div>`;dialog.showModal();}return;}
+    if(action==="plan-confirm-delete"||action==="plan-retry"||action==="plan-ack"){
+      if(action==="plan-ack"&&!confirm("Confirm you inspected raw device schedules and removed any unverified duplicate. This permits retrying the native write."))return;
+      this.shadowRoot.querySelector("dialog")?.close();
+      try{await this.calendarAction(action==="plan-confirm-delete"?"plan_delete":action==="plan-retry"?"plan_retry":"plan_acknowledge",{id:b.dataset.plan});}
+      catch(e){this.error=this.errorText(e);this.render();}return;
+    }
+    if(action==="plan-preview"){
+      const f=b.closest("form"),error=f.querySelector("#form-error");error.textContent="";b.disabled=true;
+      try{const result=await this.rpc("plan_preview",{plan:this.planDraft(f)});f.querySelector(".cal-preview-draft").innerHTML=this.calendarRows(result);}
+      catch(e){error.textContent=this.errorText(e);}finally{b.disabled=false;}return;
+    }
     if(action==="calendar-settings"){await this.loadCalendar();this.openCalendarSettings();return;}
     if(action==="calendar-toggle"){const t=this.calendarState?.templates.find(t=>t.id===b.dataset.template);if(t)await this.calendarAction("calendar_save",{template:{...t,enabled:!t.enabled}}).catch(()=>{});return;}
     if(action==="calendar-copy"){const t=this.calendarState?.templates.find(t=>t.id===b.dataset.template),d=t&&this.calendarTarget(t);if(d)this.openCopy(d,{template_id:t.id},t.name);return;}
@@ -659,7 +830,7 @@ class KasaSchedulesPanel extends HTMLElement {
     const fadeOptions=[...new Set([...presets,...(r.fade===undefined?[]:[r.fade])])].sort((a,b)=>a-b);
     const mode=rule?(r.repeat?"weekly":r.date?"once":"keep"):"weekly";
     dialog.innerHTML=`<h3>${rule?"Edit schedule":"New schedule"}</h3><div class="muted">${esc(this.deviceName(d))}</div>
-      <form id="editor"><div class="field" ${(this.data.get(this.id(d))?.protocol==="smart"&&!r.name&&(rule||!this.calendarEnabled()))?"hidden":""}><label for="rule-name">Name (optional)</label><input id="rule-name" name="name" maxlength="64" value="${esc(r.name)}" placeholder="e.g. Shabbos lights"></div>
+      <form id="editor">${!rule?`<button type="button" data-action="plan-new" data-device="${esc(this.id(d))}">Use shared schedule template</button>`:""}<div class="field" ${(this.data.get(this.id(d))?.protocol==="smart"&&!r.name&&(rule||!this.calendarEnabled()))?"hidden":""}><label for="rule-name">Name (optional)</label><input id="rule-name" name="name" maxlength="64" value="${esc(r.name)}" placeholder="e.g. Shabbos lights"></div>
       <div class="field"><label for="mode">Schedule type</label><select id="mode" name="mode">${rule?'<option value="keep" '+(mode==="keep"?"selected":"")+'>Keep existing</option>':""}<option value="weekly" ${mode==="weekly"?"selected":""}>Weekly</option><option value="once" ${mode==="once"?"selected":""}>One-time date</option>${!rule&&this.calendarEnabled()?'<option value="calendar">Jewish calendar</option>':""}</select></div>
       ${!rule&&this.calendarEnabled()?`<div class="calendar-fields" hidden>${calendarTypePicker()}<div class="field"><label for="new-ref">Time reference</label><select name="reference" id="new-ref">${Object.entries(CAL_REFS).map(([k,v])=>'<option value="'+esc(k)+'">'+esc(v)+'</option>').join("")}</select></div><div class="field calendar-offset" hidden><label for="new-offset">Offset (minutes)</label><div style="display:flex;gap:8px"><input id="new-offset" name="minutes" type="number" min="0" max="720" value="60" style="flex:1"><select name="direction"><option value="-1">Before</option><option value="1">After</option></select></div></div><div class="field calendar-holiday" hidden>${holidayPicker("new-holiday","",this.calendarState?.settings?.diaspora)}</div></div>`:""}
       <div class="field native-time"><label for="rule-time">Time ${rule?"(leave blank to preserve device-defined timing)":""}</label><input type="time" id="rule-time" name="time" value="${esc(r.time)}" ${rule?"":"required"}></div>
@@ -693,6 +864,13 @@ class KasaSchedulesPanel extends HTMLElement {
     dialog.showModal();
   }
   async submit(e){
+    if(e.target.id==="plan-editor"){
+      e.preventDefault();const f=e.target,error=f.querySelector("#form-error");error.textContent="";
+      const btn=f.querySelector('[type="submit"]');if(btn.disabled)return;btn.disabled=true;
+      try{const draft=this.planDraft(f);await this.calendarAction("plan_save",{plan:draft});this.shadowRoot.querySelector("dialog").close();}
+      catch(e){error.textContent=this.errorText(e);}finally{btn.disabled=false;}return;
+    }
+
     if(e.target.id==="copy-editor"){
       e.preventDefault();
       const source=this.copySource?.device,selection=this.copySource?.selection;
@@ -746,7 +924,7 @@ class KasaSchedulesPanel extends HTMLElement {
         <main><div class="top" id="device-top"><div><h2>Device schedules</h2><div class="muted">Rules are stored and executed directly on your Kasa devices.</div></div><div class="cal-actions"><div id="refresh-status" class="refresh-status" role="status"></div>${iconButton("calendar-settings","Calendar settings","settings")}</div></div>
         <section id="regular-pane"><div id="stats"></div><div id="notices"></div>
         <div class="toolbar"><input type="search" id="search" aria-label="Search devices, rooms or floors" placeholder="Search devices, rooms or floors" value="${esc(this.search)}"><select id="filter" aria-label="Filter devices"><option value="all">All devices</option><option value="scheduled">With schedules</option><option value="empty">No schedules</option><option value="error">Needs attention</option></select></div>
-        <section id="calendar-pane" hidden></section><section id="devices" aria-label="Device schedule list"></section></section><dialog></dialog></main>`;
+        <section id="shared-plans" class="shared-plans"></section><section id="calendar-pane" hidden></section><section id="devices" aria-label="Device schedule list"></section></section><dialog></dialog></main>`;
       const menu=this.shadowRoot.querySelector("ha-menu-button");menu.hass=this._hass;menu.narrow=this._narrow;
       this.shadowRoot.querySelector("#filter").value=this.filter;
     }
@@ -758,15 +936,16 @@ class KasaSchedulesPanel extends HTMLElement {
       : cached?"Some schedules are cached · see device status":this.lastRefresh?`Last refreshed ${esc(new Date(this.lastRefresh).toLocaleTimeString([], {hour:"numeric",minute:"2-digit"}))}`:"Local device time";
     this.renderList();
     this.renderCalendar();
+    this.renderSharedPlans();
   }
   renderList(){
     const root=this.shadowRoot, stats=root.querySelector("#stats"), notices=root.querySelector("#notices"), container=root.querySelector("#devices");if(!container)return;
     const states=this.devices.map(d=>this.data.get(this.id(d))||{});
-    const allRules=this.devices.flatMap(d=>this.nativeRulesFor(d,this.data.get(this.id(d))||{}));const templates=this.devices.flatMap(d=>this.templatesFor(d));const errors=this.devices.filter(d=>this.data.get(this.id(d))?.error||this.writeErrors.has(this.id(d))).length;
-    stats.innerHTML=`<div class="stats">${[["Devices",this.devices.length],["Schedules",allRules.length+templates.length],["Enabled",allRules.filter(r=>enabled(r.enable)).length+templates.filter(t=>t.enabled).length],["Needs attention",errors+(this.discoveryErrors?.length||0)+states.filter(s=>s.scheduler_enabled===0||s.scheduler_enabled===false).length]].map(([l,v])=>`<div class="stat"><span class="muted">${l}</span><strong>${v}</strong></div>`).join("")}</div>`;
+    const allRules=this.devices.flatMap(d=>this.nativeRulesFor(d,this.data.get(this.id(d))||{}));const templates=this.devices.flatMap(d=>this.templatesFor(d));const shared=this.calendarState?.plans||[];const errors=this.devices.filter(d=>this.data.get(this.id(d))?.error||this.writeErrors.has(this.id(d))).length;
+    stats.innerHTML=`<div class="stats">${[["Devices",this.devices.length],["Schedules",allRules.length+templates.length+shared.length],["Enabled",allRules.filter(r=>enabled(r.enable)).length+templates.filter(t=>t.enabled).length+shared.filter(p=>p.enabled&&!p.deleting).length],["Needs attention",errors+(this.discoveryErrors?.length||0)+states.filter(s=>s.scheduler_enabled===0||s.scheduler_enabled===false).length]].map(([l,v])=>`<div class="stat"><span class="muted">${l}</span><strong>${v}</strong></div>`).join("")}</div>`;
     notices.innerHTML=(this.error?`<div class="notice bad" role="alert">${esc(this.error)}</div>`:"")+(this.discoveryErrors?.length?`<div class="notice" role="status"><strong>${this.discoveryErrors.length} device discovery issue(s).</strong> Other devices remain available. <details><summary>Details</summary>${this.discoveryErrors.map(e=>`<div>${esc(e.device)}: ${esc(e.error)}</div>`).join("")}</details></div>`:"")+(this.message?`<div class="notice" role="status">${esc(this.message)}</div>`:"");
     const needle=this.search.trim().toLowerCase();
-    const items=this.devices.filter(d=>{const s=this.data.get(this.id(d))||{},count=this.nativeRulesFor(d,s).length+this.templatesFor(d).length;return (!needle||(this.deviceName(d)+" "+d.model+" "+d.host+" "+(d.floor_name||"")+" "+(d.area_name||"")).toLowerCase().includes(needle)) && (this.filter==="all"||(this.filter==="scheduled"&&count>0)||(this.filter==="empty"&&Array.isArray(s.rules)&&count===0)||(this.filter==="error"&&(this.writeErrors.has(this.id(d))||s.error||s.scheduler_enabled===0||s.scheduler_enabled===false)));});
+    const items=this.devices.filter(d=>{const s=this.data.get(this.id(d))||{},count=this.nativeRulesFor(d,s).length+this.templatesFor(d).length+this.sharedFor(d).length;return (!needle||(this.deviceName(d)+" "+d.model+" "+d.host+" "+(d.floor_name||"")+" "+(d.area_name||"")).toLowerCase().includes(needle)) && (this.filter==="all"||(this.filter==="scheduled"&&count>0)||(this.filter==="empty"&&Array.isArray(s.rules)&&count===0)||(this.filter==="error"&&(this.writeErrors.has(this.id(d))||s.error||s.scheduler_enabled===0||s.scheduler_enabled===false)));});
     const existing=new Map([...container.children].filter(el=>el.dataset.card!==undefined).map(el=>[el.dataset.card,el]));
     for(const el of [...container.children])if(el.dataset.card===undefined)el.remove();
     let cursor=container.firstElementChild;
@@ -804,7 +983,7 @@ class KasaSchedulesPanel extends HTMLElement {
   deviceCard(d){
     const id=this.id(d), s=this.data.get(id)||{}, locked=this.busy.has(id), collapsed=this.collapsed.has(id);
     const writeError=this.writeErrors.get(id), failed=!!s.error, hasRules=Array.isArray(s.rules), schedulerOff=s.scheduler_enabled===0||s.scheduler_enabled===false;
-    const templates=this.templatesFor(d), native=this.nativeRulesFor(d,s), count=native.length+templates.length;
+    const templates=this.templatesFor(d), native=this.nativeRulesFor(d,s), plans=this.sharedFor(d), count=native.length+templates.length+plans.length;
     const status=locked?"Saving…":writeError?"Write failed":failed?(hasRules?"Cached · offline":"Unavailable"):s.loading?(hasRules?(s.cached?"Cached · refreshing":"Refreshing…"):"Reading…"):s.cached?"Cached":hasRules?count+" schedule"+(count===1?"":"s"):"Not loaded";
     const btn=(action,label,opts="")=>`<button data-action="${action}" data-device="${esc(id)}" ${opts}>${label}</button>`;
     let content="";
@@ -818,6 +997,7 @@ class KasaSchedulesPanel extends HTMLElement {
     }else if(s.loading)content+='<div class="empty">Reading native schedules…</div>';
     else if(!failed)content+='<div class="empty">Refresh to read this device.</div>';
     if(!hasRules)content+=templates.map(t=>this.templateRow(d,t)).join("");
+    if(plans.length)content+=plans.map(p=>`<div class="cal-row"><div><strong>${esc(p.name)}</strong><div class="muted">Shared template · ${p.targets.length} devices</div>${p.actions.map(a=>`<div class="cal-short">${esc(this.actionSummary(a))}</div>`).join("")}</div>${iconButton("plan-edit","Edit shared template","edit",`data-plan="${esc(p.id)}" ${p.deleting||(this.calendarState.plan_pending||[]).includes(p.id)?"disabled":""}`)}</div>`).join("");
     if(writeError)content=`<div class="notice bad" role="alert">Schedule change failed: ${esc(writeError)}</div>`+content;
     const last=s.readAt?`<div class="last-read">${s.cached||failed?"Last known":"Last read"} · ${esc(new Date(s.readAt).toLocaleString([], {month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}))}</div>`:"";
     return `<article class="device" data-card="${esc(id)}"><div class="device-head"><div class="device-title"><div class="device-icon"><ha-icon icon="${d.kind==="wallswitch"||d.kind==="dimmer"?"mdi:light-switch":"mdi:power-socket-us"}"></ha-icon></div><div><div class="tile-room">${esc(d.area_name||"Unassigned")}</div><h3>${esc(this.deviceName(d))}</h3><div class="muted">${esc(d.model)}${d.host?" · "+esc(d.host):""}${d.outlet!=null?" · Outlet "+esc(d.outlet):""}</div>${last}</div></div><div class="device-controls"><span class="status ${failed||writeError?"bad":schedulerOff||s.cached?"warn":hasRules?"good":""}">${esc(status)}</span> ${iconButton("refresh","Refresh","refresh",`data-device="${esc(id)}" ${locked||s.loading?"disabled":""}`)}

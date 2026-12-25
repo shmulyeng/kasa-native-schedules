@@ -433,3 +433,44 @@ delete_all_schedules:
           min: 1
           max: 32
           mode: box
+
+plan_save:
+  name: Save shared schedule template
+  description: Create or update a multi-device template with native and Jewish calendar actions.
+  fields:
+    plan:
+      required: true
+      selector:
+        object:
+plan_preview:
+  name: Preview shared schedule template
+  description: Preview standard and Jewish calendar actions for the next 14 days, without writing devices.
+  fields:
+    plan:
+      required: true
+      selector:
+        object:
+plan_delete:
+  name: Delete shared schedule template
+  description: Remove all actions belonging to this template from its assigned devices.
+  fields:
+    id:
+      required: true
+      selector:
+        text:
+plan_retry:
+  name: Retry shared template programming
+  description: Retry a saved template after inspecting any earlier failures.
+  fields:
+    id:
+      required: true
+      selector:
+        text:
+plan_acknowledge:
+  name: Acknowledge inspected shared template rules
+  description: Clear the uncertain-write journal only after inspecting and resolving any duplicate device rules.
+  fields:
+    id:
+      required: true
+      selector:
+        text:

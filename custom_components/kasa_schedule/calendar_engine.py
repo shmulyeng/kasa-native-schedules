@@ -6,6 +6,7 @@ from datetime import datetime, timezone, timedelta
 from uuid import uuid4
 
 from .backend import ScheduleError
+from .shared_plans import (normalize_shared, calendar_templates, preview_shared, apply_plan, shared_targets, unready_shared_targets, owned_ids as plan_owned_ids)
 from .jewish import Calendar, defaults, plan, programming_horizon, validate_template, normalize_template
 
 def target_key(device_id, outlet=None):
@@ -16,7 +17,7 @@ class CalendarEngine:
     def __init__(self, hass, store, resolve, make_backend, locks):
         self.hass, self.store, self.resolve, self.make_backend, self.locks = hass, store, resolve, make_backend, locks
         self.lock = asyncio.Lock()
-        self.data = {"settings": {}, "templates": [], "owned": {}, "pending": {}, "status": {}}
+        self.data = {"settings": {}, "templates": [], "owned": {}, "pending": {}, "status": {}, "plans": [], "plan_native": {}, "plan_pending": {}, "plan_status": {}}
 
     async def load(self):
         saved = await self.store.async_load()
@@ -38,13 +39,18 @@ class CalendarEngine:
     def snapshot(self):
         return {"settings":self.settings(),"templates":deepcopy(self.data["templates"]),
                 "status":deepcopy(self.data["status"]),"owned":deepcopy(self.data["owned"]),
-                "pending":list(self.data["pending"])}
+                "pending":list(self.data["pending"]), "plans":deepcopy(self.data["plans"]),
+                "plan_native":deepcopy(self.data["plan_native"]), "plan_pending":list(self.data["plan_pending"]),
+                "plan_status":deepcopy(self.data["plan_status"])}
 
     async def execute(self, action, data):
         async with self.lock:
             if action in ("copy_schedules","delete_all_schedules"):
                 return await self.bulk(action,data)
             if action == "calendar_get": return self.snapshot()
+            if action.startswith("plan_"):
+                return await self.shared(action,data)
+
             if action == "calendar_settings":
                 self.data["settings"].update(data)
                 await self.save()
@@ -57,7 +63,7 @@ class CalendarEngine:
                 return self.snapshot()
             if action == "calendar_preview":
                 calendar = await self.hass.async_add_executor_job(Calendar, settings)
-                templates = deepcopy(self.data["templates"])
+                templates = deepcopy(self.data["templates"]) + calendar_templates(self.data["plans"])
                 if data.get("template"):
                     rule = {**data["template"],"id":data["template"].get("id") or "preview","enabled":True}
                     validate_template(rule)
@@ -85,14 +91,43 @@ class CalendarEngine:
             await self.save()
             return self.snapshot()
 
+    async def shared(self, action, data):
+        p = deepcopy(next((p for p in self.data["plans"] if p["id"]==data.get("id",data.get("plan",{}).get("id"))),None))
+        if action in ("plan_save","plan_preview"):
+            draft = normalize_shared(data["plan"])
+            if "id" in draft and not p:
+                raise ScheduleError("Shared template no longer exists")
+            draft["id"] = draft.get("id") or uuid4().hex
+            if action == "plan_preview":
+                return await self.hass.async_add_executor_job(preview_shared,draft,self.settings(),datetime.now(timezone.utc),14)
+            await apply_plan(self,draft)
+        elif not p:
+            raise ScheduleError("Shared template no longer exists")
+        elif action == "plan_delete":
+            p["deleting"] = True
+            await apply_plan(self,p)
+        elif action == "plan_retry":
+            await apply_plan(self,p)
+        elif action == "plan_acknowledge":
+            # Administrator has inspected rules and removed any unverified duplicate.
+            self.data["plan_pending"].pop(p["id"],None)
+            await self.save()
+        else:
+            raise ScheduleError("Unknown template action")
+        return self.snapshot()
+
     async def bulk(self, action, data):
         """Perform explicitly selected bulk mutations with fresh reads and ordered locks."""
         device_id,outlet = data["device_id"],data.get("outlet")
         key = target_key(device_id,outlet)
+        if shared_targets(self,key) and action=="delete_all_schedules":
+            raise ScheduleError("This device belongs to a shared template. Remove it from the template first; other devices will not be changed.")
+        if shared_targets(self,key) and action=="copy_schedules" and not data.get("rule_id") and not data.get("template_id"):
+            raise ScheduleError("This device belongs to a shared template. Add the destination to the template first.")
         parent,device = self.resolve(self.hass,device_id,outlet)
         templates = [t for t in self.data["templates"] if target_key(t["device_id"],t.get("outlet"))==key]
         owned = self.data["owned"].get(key,{}).get("rules",{})
-        owned_ids = {str(r["id"]) for r in owned.values()}
+        owned_ids = {str(r["id"]) for r in owned.values()} | plan_owned_ids(self,key)
         keys = {str(parent.device_id)}
         if key in self.data["pending"]:
             raise ScheduleError("A previous calendar write is uncertain. Inspect native rules and acknowledge it before bulk changes.")
@@ -195,7 +230,7 @@ class CalendarEngine:
 
     async def _sync(self):
         settings = self.settings()
-        if not self.data["templates"] and not self.data["owned"] and not self.data["pending"]:
+        if not self.data["templates"] and not self.data["owned"] and not self.data["pending"] and not calendar_templates(self.data["plans"]):
             return self.snapshot()
         calendar = await self.hass.async_add_executor_job(Calendar, settings)
         now = datetime.now(timezone.utc)
@@ -204,7 +239,7 @@ class CalendarEngine:
         if settings["time_zone"] != self.hass.config.time_zone:
             raise ScheduleError("Calendar timezone differs from Home Assistant. Align the timezones before programming device-local times.")
         groups = {}
-        for t in self.data["templates"]:
+        for t in self.data["templates"] + calendar_templates(self.data["plans"]):
             key = target_key(t["device_id"],t.get("outlet"))
             groups.setdefault(key, {"device_id":t["device_id"],"outlet":t.get("outlet"),"templates":[]})["templates"].append(t)
         for key, owned in self.data["owned"].items():
@@ -212,9 +247,12 @@ class CalendarEngine:
         for key, pending in self.data["pending"].items():
             groups.setdefault(key, {"device_id":pending["device_id"],"outlet":pending.get("outlet"),"templates":[]})
         horizon = await self.hass.async_add_executor_job(programming_horizon,calendar,now)
+        unfinished = unready_shared_targets(self)
         for key, group in groups.items():
             try:
-                if key in self.data["pending"]:
+                if key in unfinished:
+                    raise ScheduleError("Shared-template native programming is incomplete. Resolve it before calendar programming.")
+                if key in self.data["pending"] or any(target_key(j["target"]["device_id"],j["target"].get("outlet"))==key for j in self.data["plan_pending"].values()):
                     raise ScheduleError("A previous native write could not be verified. Inspect the device rules before further calendar programming.")
                 desired = await self.hass.async_add_executor_job(plan,calendar,group["templates"] if settings["enabled"] else [],now,horizon)
                 if desired["errors"]: raise ScheduleError("; ".join(desired["errors"]))

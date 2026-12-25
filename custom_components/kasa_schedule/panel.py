@@ -8,7 +8,7 @@ from homeassistant.core import HomeAssistant
 from .const import DOMAIN
 
 PANEL_PATH = "kasa-schedules"
-PANEL_VERSION = "0.4.12"
+PANEL_VERSION = "0.5.0"
 PANEL_ELEMENT = f"kasa-schedules-panel-v{PANEL_VERSION.replace('.', '-')}"
 STATIC_PATH = f"/kasa_schedule_assets/{PANEL_VERSION}/panel.js"
 ICON_PATH = f"/kasa_schedule_assets/{PANEL_VERSION}/icon.png"

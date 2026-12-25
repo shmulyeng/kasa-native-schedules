@@ -1,5 +1,5 @@
 # Kasa Native Schedules for Home Assistant
-Version 0.4.12 — Jewish holiday dropdown
+Version 0.5.0 — Shared multi-device schedule templates
 
 ![Kasa Native Schedules icon](custom_components/kasa_schedule/brand/icon.png)
 
@@ -227,6 +227,14 @@ Remote access uses Home Assistant’s authenticated WebSocket connection, includ
 
 The dashboard uses a single column on narrow screens and automatically fits multiple device tiles on wider screens, based on available panel width. Devices remain sorted by floor and room, with room labels on desktop tiles and room headings on mobile. Click a floor heading to collapse or expand it; each browser remembers the preference per Home Assistant user. Floor collapse changes only the display, not schedule refresh or execution.
 
+
+## Shared schedule templates (HassBuddy-style)
+
+Use **New template** at the top of Kasa Schedules, or **Use shared schedule template** in the per-device Add schedule dialog. Choose multiple devices by floor and room, then select one action or two (On and Off). Each action has its own schedule type (weekly, dated or Jewish calendar), days, time/reference and fade rate. The calendar options are available when Jewish calendar scheduling is enabled. Standard weekly and dated rules use the civil calendar and remain native even when Home Assistant is offline. Calendar actions use the existing rolling Jewish-calendar programming engine.
+
+The template stores its device assignments and action definitions together: editing it changes all selected devices, and removing a device removes only that template's rules on it. Standard and Hebrew actions both run independently, rather than automatically overriding each other. Conflicting shared native actions at the same time are rejected, as are conflicting calendar actions detected in the preview or when programming. Use the 14-day preview before saving. Other manual rules remain independent.
+
+Fade applies only on devices whose native fade capability is detected; other devices use their own defaults. The editor and template card identify affected devices. Device writes are not transactional: a partially completed write is journaled and shown on the template. Inspect raw schedules before acknowledging and retrying an uncertain write. Existing independent rules and calendar templates are not migrated automatically. To copy a shared template to another device, add that device to the template or use Copy template. Remove a device from its shared templates before using device-level Delete all or Copy all.
 
 ## Jewish calendar schedules
 

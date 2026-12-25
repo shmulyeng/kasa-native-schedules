@@ -18,6 +18,7 @@ from .backend import Backend, ScheduleError
 from .const import DAYS, DOMAIN
 from .discovery import discover_devices
 from .calendar_engine import CalendarEngine, target_key
+from .shared_plans import owned_ids as plan_owned_ids
 from .jewish import DAY_TYPES, INDIVIDUAL_DAY_TYPES, REFERENCES
 
 _LOGGER = logging.getLogger(__name__)
@@ -50,7 +51,32 @@ CALENDAR_TEMPLATE = vol.Schema({
     vol.Optional("fade_seconds"): vol.All(vol.Coerce(float), vol.Range(min=0,max=3600)),
     vol.Required("enabled"): cv.boolean,
 })
+SHARED_ACTION = vol.Schema({
+    vol.Required("mode"):vol.In(("weekly","once","calendar")),
+    vol.Required("turn_on"):cv.boolean,
+    vol.Optional("days"):vol.All([vol.In(DAYS)],vol.Length(min=1,max=7)),
+    vol.Optional("date"):cv.string,
+    vol.Optional("time"):cv.string,
+    vol.Optional("reference"):vol.In(REFERENCES),
+    vol.Optional("offset",default=0):vol.All(vol.Coerce(int),vol.Range(min=-720,max=720)),
+    vol.Optional("day_types"):vol.All([vol.In(INDIVIDUAL_DAY_TYPES)],vol.Length(min=1,max=len(INDIVIDUAL_DAY_TYPES))),
+    vol.Optional("holiday"):cv.string,
+    vol.Optional("fade_seconds"):vol.All(vol.Coerce(float),vol.Range(min=0,max=3600)),
+})
+SHARED_PLAN = vol.Schema({
+    vol.Optional("id"):cv.string,
+    vol.Required("name"):vol.All(cv.string,vol.Length(min=1,max=64)),
+    vol.Required("enabled"):cv.boolean,
+    vol.Required("targets"):vol.All([vol.Schema(TARGET)],vol.Length(min=1,max=256)),
+    vol.Required("actions"):vol.All([SHARED_ACTION],vol.Length(min=1,max=2)),
+})
 CALENDAR_SCHEMAS = {
+    "plan_save":vol.Schema({vol.Required("plan"):SHARED_PLAN}),
+    "plan_preview":vol.Schema({vol.Required("plan"):SHARED_PLAN}),
+    "plan_delete":vol.Schema({vol.Required("id"):cv.string}),
+    "plan_retry":vol.Schema({vol.Required("id"):cv.string}),
+    "plan_acknowledge":vol.Schema({vol.Required("id"):cv.string}),
+
     "copy_schedules": vol.Schema({**TARGET,
         vol.Required("destination"): vol.Schema(TARGET),
         vol.Exclusive("rule_id", "selection"): cv.string,
@@ -214,15 +240,15 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
                 )
             device_id, outlet = data.pop("device_id"), data.pop("outlet", None)
             parent, device = resolve(hass, device_id, outlet)
-            if action in {"update","enable","disable","delete"}:
-                records = state["calendar"].data["owned"].get(target_key(device_id,outlet),{}).get("rules",{})
-                if any(r["id"] == data.get("rule_id") for r in records.values()):
-                    raise ScheduleError("Edit the corresponding Jewish calendar template instead of its generated native rule")
             if action == "create" and "days" not in data and "date" not in data:
                 data["days"] = list(DAYS)
             if action == "update" and set(data) == {"rule_id"}:
                 raise ScheduleError("Specify at least one field to update")
             async with state["locks"][str(parent.device_id)]:
+                if action in {"update","enable","disable","delete"}:
+                    records = state["calendar"].data["owned"].get(target_key(device_id,outlet),{}).get("rules",{})
+                    if any(str(r["id"]) == str(data.get("rule_id")) for r in records.values()) or str(data.get("rule_id")) in plan_owned_ids(state["calendar"],target_key(device_id,outlet)):
+                        raise ScheduleError("Edit the corresponding schedule template instead of its generated native rule")
                 backend = make_backend(device)
                 # No retry at this layer: a timed-out write might already be committed.
                 async with asyncio.timeout(35):
@@ -235,7 +261,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
         except Exception as exc:
             _LOGGER.debug("Native Kasa schedule operation failed (%s)", type(exc).__name__, exc_info=True)
             message = f"Native schedule {action} failed ({type(exc).__name__}): {exc}."
-            if action not in {"list", "list_devices", "next", "calendar_get", "calendar_preview"}:
+            if action not in {"list", "list_devices", "next", "calendar_get", "calendar_preview", "plan_preview"}:
                 message += " For writes, list schedules before retrying; the device may already have accepted the change."
             raise HomeAssistantError(message) from exc
 

@@ -9,24 +9,28 @@ const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||"
 try{
  const page=await browser.newPage({viewport:{width:1366,height:900},deviceScaleFactor:1});
  const errors=[];page.on("pageerror",e=>errors.push(e.message));
- await page.route("http://kasa.test/",r=>r.fulfill({contentType:"text/html",body:"<!doctype html><html><body style='margin:0;font-family:Arial'><kasa-schedules-panel-v0-4-12></kasa-schedules-panel-v0-4-12></body></html>"}));
- await page.route("http://kasa.test/kasa_schedule_assets/0.4.12/icon.png",r=>r.fulfill({contentType:"image/png",path:path.join(__dirname,"../custom_components/kasa_schedule/brand/icon.png")}));
+ await page.route("http://kasa.test/",r=>r.fulfill({contentType:"text/html",body:"<!doctype html><html><body style='margin:0;font-family:Arial'><kasa-schedules-panel-v0-5-0></kasa-schedules-panel-v0-5-0></body></html>"}));
+ await page.route("http://kasa.test/kasa_schedule_assets/0.5.0/icon.png",r=>r.fulfill({contentType:"image/png",path:path.join(__dirname,"../custom_components/kasa_schedule/brand/icon.png")}));
     await page.goto("http://kasa.test/");
  await page.addScriptTag({type:"module",content:fs.readFileSync(path.join(__dirname,"../custom_components/kasa_schedule/frontend/panel.js"),"utf8")});
  await page.evaluate(async sample=>{
-  await customElements.whenDefined("kasa-schedules-panel-v0-4-12");
+  await customElements.whenDefined("kasa-schedules-panel-v0-5-0");
   const devices=[{device_id:"a",kind:"dimmer",alias:"Dining room lights",model:"HS220",schedulable:true,floor_name:"First Floor",area_name:"Dining Room",floor_id:"first",area_id:"dining"},
    {device_id:"b",kind:"wallswitch",alias:"Living room lights",model:"HS200",schedulable:true,floor_name:"First Floor",area_name:"Living Room",floor_id:"first",area_id:"living"}];
   window.calls=[];
   const native={id:"weekly",name:"Weeknight lights off",enable:1,repeat:1,wday:[1,1,1,1,1,1,1],smin:1380,stime_opt:0,sact:0};
   const managed={id:"generated",name:"Calendar t1",enable:1,repeat:0,year:2027,month:4,day:14,smin:1170,stime_opt:0,sact:1};
   sample.state.owned={"a:":{rules:{"example":{id:"generated"}}}};
-  document.querySelector("kasa-schedules-panel-v0-4-12").hass={user:{id:"sample"},callWS:async msg=>{
+  document.querySelector("kasa-schedules-panel-v0-5-0").hass={user:{id:"sample"},callWS:async msg=>{
    window.calls.push(msg);
    switch(msg.service){
     case "list_devices":return {response:{devices}};
     case "list":return {response:{rules:msg.service_data.device_id==="a"?[native,managed]:[],scheduler_enabled:1,protocol:"iot",supports_fade:msg.service_data.device_id==="a",fade_format:"s_dimmer"}};
     case "calendar_get":return {response:sample.state};
+    case "plan_save":{const p=msg.service_data.plan;p.id=p.id||"shared";p.fade_targets=p.targets.filter(t=>t.device_id==="a").map(t=>t.device_id+":");sample.state.plans=(sample.state.plans||[]).filter(x=>x.id!==p.id).concat(p);sample.state.plan_status={[p.id]:"Native actions verified"};return {response:sample.state};}
+    case "plan_preview":return {response:{events:msg.service_data.plan.targets.map(t=>({...t,date:"2027-04-16",time:"18:00",name:msg.service_data.plan.name,day_type:"Standard weekly",turn_on:true})),errors:[]}};
+    case "plan_delete":sample.state.plans=(sample.state.plans||[]).filter(p=>p.id!==msg.service_data.id);return {response:sample.state};
+
     case "calendar_delete":sample.state.templates=sample.state.templates.filter(t=>t.id!==msg.service_data.id);return {response:sample.state};
     case "copy_schedules":{const t=sample.state.templates.find(x=>x.id===msg.service_data.template_id);sample.state.templates.push({...t,id:"copied-template",...msg.service_data.destination});return {response:{copied:0,templates_copied:1}};}
     case "calendar_preview":return {response:sample.preview};
@@ -112,6 +116,48 @@ try{
  await page.getByRole("button",{name:"Delete template",exact:true}).click();
  await copied.waitFor({state:"detached"});
  assert.equal(await dining.getByText("Erev Shabbos and Yom Tov lights",{exact:true}).count(),1);
+ // HassBuddy-style multi-device shared template, mixed weekly and Hebrew actions.
+ await page.getByRole("button",{name:"+ New template",exact:true}).click();
+ await page.getByLabel("Schedule name",{exact:true}).fill("Shared evening lights");
+ const targets=page.getByRole("group",{name:"Schedule devices"});
+ await targets.locator("label").filter({hasText:"Dining room lights"}).locator("input").check();
+ await targets.locator("label").filter({hasText:"Living room lights"}).locator("input").check();
+ await page.getByText(/Device default will be used on: Living room lights/).waitFor();
+ assert.equal(await page.locator(".target-count").innerText(),"2 selected");
+ await page.getByLabel("Action 1 fade rate").selectOption("600");
+ await page.getByLabel("Action 2 schedule type").selectOption("calendar");
+ const end=page.locator('[data-edge="1"]');
+ await end.getByRole("checkbox",{name:"Erev Shabbos",exact:true}).check();
+ await end.getByLabel("Time reference",{exact:true}).selectOption("sunset");
+ await end.getByLabel("Offset (minutes)",{exact:true}).fill("60");
+ await end.locator('[name="edge-direction"]').selectOption("-1");
+ await page.getByRole("button",{name:"Preview next 14 days",exact:true}).click();
+ await page.locator(".cal-preview-draft .cal-row").first().waitFor();
+ assert.equal(await page.locator(".cal-preview-draft .cal-row").count(),2);
+ await capture(page,"Kasa_Shared_Template_Mobile.png",false);
+ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+ await page.getByRole("button",{name:"Save template",exact:true}).click();
+ const shared=page.locator(".shared-plan").filter({hasText:"Shared evening lights"});
+ await shared.waitFor();
+ let planCall=(await page.evaluate(()=>window.calls)).filter(c=>c.service==="plan_save").at(-1);
+ assert.deepEqual(planCall.service_data.plan.targets.map(t=>t.device_id).sort(),["a","b"]);
+ assert.equal(planCall.service_data.plan.actions[0].fade_seconds,600);
+ assert.equal(planCall.service_data.plan.actions[1].mode,"calendar");
+ assert.equal(planCall.service_data.plan.actions[1].offset,-60);
+ await shared.getByRole("button",{name:"Edit template",exact:true}).click();
+ assert.equal(await page.locator(".target-count").innerText(),"2 selected");
+ await targets.locator("label").filter({hasText:"Living room lights"}).locator("input").uncheck();
+ await page.getByRole("button",{name:"Save template",exact:true}).click();
+ await shared.getByText("Dining room lights",{exact:true}).waitFor();
+ planCall=(await page.evaluate(()=>window.calls)).filter(c=>c.service==="plan_save").at(-1);
+ assert.equal(planCall.service_data.plan.id,"shared");
+ assert.deepEqual(planCall.service_data.plan.targets.map(t=>t.device_id),["a"]);
+ await shared.getByRole("button",{name:"Delete template",exact:true}).click();
+ await page.getByRole("button",{name:"Cancel",exact:true}).click();
+ assert.equal(await shared.count(),1);
+ await shared.getByRole("button",{name:"Delete template",exact:true}).click();
+ await page.locator("dialog").getByRole("button",{name:"Delete template",exact:true}).click();
+ await shared.waitFor({state:"detached"});
  await page.getByRole("button",{name:"Calendar settings",exact:true}).click();
  await page.getByLabel("Enable Jewish calendar options").uncheck();
  await page.getByRole("button",{name:"Save settings"}).click();
