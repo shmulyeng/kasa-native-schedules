@@ -65,6 +65,26 @@ class TestJewish(unittest.TestCase):
         self.assertGreaterEqual(programming_horizon(cal,datetime(2027,4,16,tzinfo=timezone.utc)),9)
 
     @unittest.skipUnless(importlib.util.find_spec("hdate"),"hdate not installed")
+    def test_holiday_dropdown_matches_calendar_library(self):
+        import re
+        from hdate.holidays import HOLIDAYS
+        source = (Path(__file__).resolve().parents[1] / "custom_components/kasa_schedule/frontend/panel.js").read_text()
+        options = source.split("const HOLIDAY_GROUPS=")[1].split("const holidayLabel")[0]
+        actual = dict(re.findall(r'\["([^"]+)","[^"]+"(?:,"(israel|diaspora)")?\]', options))
+        self.assertEqual(set(actual), {h.name for h in HOLIDAYS})
+        for region in ("israel", "diaspora"):
+            self.assertEqual({k for k,v in actual.items() if not v or v == region},
+                             {h.name for h in HOLIDAYS if not h.israel_diaspora or h.israel_diaspora.lower() == region})
+        settings = {"time_zone":"America/New_York","latitude":40.1,"longitude":-74.3,
+                    "elevation":15,"diaspora":True,"candle_offset":18,"havdalah_offset":72}
+        rule = {**template("holiday","holiday",["sun","mon","tue","wed","thu","fri","sat"]),
+                "holiday":"pesach_ii", "time":"12:00"}
+        result = plan(Calendar(settings),[rule],datetime(2027,4,20,tzinfo=timezone.utc),7)
+        self.assertEqual([e["date"] for e in result["events"]], ["2027-04-23"])
+        self.assertEqual(plan(Calendar({**settings,"diaspora":False}),[rule],
+                              datetime(2027,4,20,tzinfo=timezone.utc),7)["events"], [])
+
+    @unittest.skipUnless(importlib.util.find_spec("hdate"),"hdate not installed")
     def test_actual_pesach_calendar(self):
         settings={"time_zone":"America/New_York","latitude":40.1,"longitude":-74.3,
                   "elevation":15,"diaspora":True,"candle_offset":18,"havdalah_offset":72}

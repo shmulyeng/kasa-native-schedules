@@ -1,5 +1,5 @@
 /* Kasa Native Schedules — no external JS or CSS dependencies. */
-const PANEL_VERSION = "0.4.11";
+const PANEL_VERSION = "0.4.12";
 const PANEL_ELEMENT = "kasa-schedules-panel-v"+PANEL_VERSION.replaceAll(".","-");
 const DAYS = ["sun","mon","tue","wed","thu","fri","sat"];
 const LABELS = ["S","M","T","W","T","F","S"];
@@ -48,7 +48,41 @@ const CAL_TYPES={regular:"Regular weekday",erev_shabbos:"Erev Shabbos",erev_yom_
 const PRIMARY_CAL_TYPES=["regular","erev_shabbos","erev_yom_tov","shabbos","yom_tov"];
 const LEGACY_CAL_TYPES={erev:["erev_shabbos","erev_yom_tov"],holy:["shabbos","yom_tov"],motzei:["motzei_shabbos","motzei_yom_tov"]};
 const calendarTypes=t=>[...new Set((t?.day_types||[t?.day_type||"erev_shabbos"]).flatMap(v=>LEGACY_CAL_TYPES[v]||[v]))];
-const calendarTypeLabel=t=>calendarTypes(t).map(v=>CAL_TYPES[v]||v).join(" · ");
+// Identifiers and regional availability match hdate 1.2.2 HOLIDAYS.
+const HOLIDAY_GROUPS=[
+  ["Tishrei",[
+    ["erev_rosh_hashana","Erev Rosh Hashanah"],["rosh_hashana_i","Rosh Hashanah – day 1"],["rosh_hashana_ii","Rosh Hashanah – day 2"],
+    ["tzom_gedaliah","Tzom Gedaliah"],["erev_yom_kippur","Erev Yom Kippur"],["yom_kippur","Yom Kippur"],
+    ["erev_sukkot","Erev Sukkos"],["sukkot","Sukkos – day 1"],["sukkot_ii","Sukkos – day 2","diaspora"],
+    ["hol_hamoed_sukkot","Chol Hamoed Sukkos"],["hoshana_raba","Hoshana Rabbah"],["shmini_atzeret","Shemini Atzeres"],["simchat_torah","Simchas Torah"]
+  ]],
+  ["Winter and Adar",[
+    ["chanukah","Chanukah (all days)"],["asara_btevet","Asara B'Teves"],["tu_bshvat","Tu B'Shvat"],
+    ["taanit_esther","Taanis Esther"],["purim","Purim"],["shushan_purim","Shushan Purim"]
+  ]],
+  ["Pesach through Av",[
+    ["erev_pesach","Erev Pesach"],["pesach","Pesach – day 1"],["pesach_ii","Pesach – day 2","diaspora"],
+    ["hol_hamoed_pesach","Chol Hamoed Pesach"],["pesach_vii","Pesach – day 7"],["pesach_viii","Pesach – day 8","diaspora"],
+    ["lag_bomer","Lag BaOmer"],["erev_shavuot","Erev Shavuos"],["shavuot","Shavuos – day 1"],["shavuot_ii","Shavuos – day 2","diaspora"],
+    ["tzom_tammuz","Shivah Asar B'Tammuz"],["tisha_bav","Tisha B'Av"],["tu_bav","Tu B'Av"]
+  ]],
+  ["Other observances",[
+    ["rosh_chodesh","Rosh Chodesh"],["yom_hashoah","Yom HaShoah"],["yom_hazikaron","Yom HaZikaron"],
+    ["yom_haatzmaut","Yom HaAtzmaut"],["yom_yerushalayim","Yom Yerushalayim"],
+    ["family_day","Family Day","israel"],["memorial_day_unknown","Memorial Day for unknown soldiers","israel"],
+    ["rabin_memorial_day","Rabin Memorial Day","israel"],["zeev_zhabotinsky_day","Ze'ev Jabotinsky Day","israel"]
+  ]]
+];
+const holidayLabel=id=>HOLIDAY_GROUPS.flatMap(([,items])=>items).find(([key])=>key===id)?.[1]||id;
+function holidayPicker(id,selected="",diaspora=true){
+  const region=diaspora?"diaspora":"israel";
+  const option=([key,label])=>`<option value="${esc(key)}" ${key===selected?"selected":""}>${esc(label)}</option>`;
+  const groups=HOLIDAY_GROUPS.map(([label,items])=>[label,items.filter(([, ,only])=>!only||only===region)]);
+  const known=groups.some(([,items])=>items.some(([key])=>key===selected));
+  // Preserve legacy or out-of-region selections when editing, rather than changing the schedule silently.
+  return `<label for="${esc(id)}">Jewish holiday</label><select id="${esc(id)}" name="holiday"><option value="" ${selected?"":"selected"} disabled>Choose a holiday</option>${selected&&!known?option([selected,"Saved holiday: "+holidayLabel(selected)+" (not in current options)"]):""}${groups.map(([label,items])=>`<optgroup label="${esc(label)}">${items.map(option).join("")}</optgroup>`).join("")}</select>`;
+}
+const calendarTypeLabel=t=>calendarTypes(t).map(v=>v==="holiday"&&t?.holiday?holidayLabel(t.holiday):CAL_TYPES[v]||v).join(" · ");
 const calendarTypePicker=(types=[])=>{
   const option=k=>`<label class="cal-day-option"><input type="checkbox" name="day_types" value="${esc(k)}" ${types.includes(k)?"checked":""}><span>${esc(CAL_TYPES[k])}</span></label>`;
   const extra=Object.keys(CAL_TYPES).filter(k=>!PRIMARY_CAL_TYPES.includes(k));
@@ -366,7 +400,7 @@ class KasaSchedulesPanel extends HTMLElement {
       <div class="field"><label for="cal-device">Device</label><select id="cal-device" name="device" required>${t&&!target?'<option value="" selected disabled>Original device unavailable</option>':""}${this.devices.filter(d=>d.device_id).map(d=>`<option value="${esc(this.id(d))}" ${target===d?"selected":""}>${esc(this.deviceName(d))}</option>`).join("")}</select></div>
       <div class="field"><label for="cal-name">Schedule name</label><input id="cal-name" name="name" maxlength="64" required value="${esc(t?.name||"")}" placeholder="Erev Shabbos lights"></div>
       ${calendarTypePicker(calendarTypes(t))}
-      <div class="field cal-holiday" ${calendarTypes(t).includes("holiday")?"":"hidden"}><label for="cal-holiday">Holiday identifier</label><input id="cal-holiday" name="holiday" value="${esc(t?.holiday||"")}" placeholder="e.g. rosh_hashana_i"></div>
+      <div class="field cal-holiday" ${calendarTypes(t).includes("holiday")?"":"hidden"}>${holidayPicker("cal-holiday",t?.holiday||"",this.calendarState?.settings?.diaspora)}</div>
       <fieldset class="field fieldset"><legend>Civil weekdays</legend><div class="muted">Friday night is Friday; select all days to include every occurrence.</div><div class="week">${DAYS.map((d,i)=>`<label title="${FULL_DAYS[i]}"><input name="days" type="checkbox" value="${d}" aria-label="${FULL_DAYS[i]}" ${(!t||t.days.includes(d))?"checked":""}><span>${LABELS[i]}</span></label>`).join("")}</div></fieldset>
       <div class="field"><label for="cal-reference">Time reference</label><select name="reference" id="cal-reference">${opt(CAL_REFS,t?.reference||"sunset")}</select></div>
       <div class="field cal-fixed" ${t?.reference==="fixed"?"":"hidden"}><label for="cal-time">Local time</label><input id="cal-time" name="time" type="time" value="${esc(t?.time||"18:00")}"></div>
@@ -387,7 +421,7 @@ class KasaSchedulesPanel extends HTMLElement {
     const draft={...this.target(d),name,day_types:types,days,reference,offset:reference==="fixed"?0:Number(f.get("minutes"))*Number(f.get("direction")),turn_on:f.get("power")==="on",enabled:f.has("enabled")};
     if(!native&&this.calendarEditing)draft.id=this.calendarEditing.id;
     if(reference==="fixed")draft.time=f.get("time");
-    if(types.includes("holiday")){draft.holiday=f.get("holiday").trim();if(!draft.holiday)throw Error("Specify a holiday identifier");}
+    if(types.includes("holiday")){draft.holiday=String(f.get("holiday")||"").trim();if(!draft.holiday)throw Error("Choose a Jewish holiday");}
     if(f.get("fade")!=null&&f.get("fade")!=="")draft.fade_seconds=Number(f.get("fade"));
     return draft;
   }
@@ -627,7 +661,7 @@ class KasaSchedulesPanel extends HTMLElement {
     dialog.innerHTML=`<h3>${rule?"Edit schedule":"New schedule"}</h3><div class="muted">${esc(this.deviceName(d))}</div>
       <form id="editor"><div class="field" ${(this.data.get(this.id(d))?.protocol==="smart"&&!r.name&&(rule||!this.calendarEnabled()))?"hidden":""}><label for="rule-name">Name (optional)</label><input id="rule-name" name="name" maxlength="64" value="${esc(r.name)}" placeholder="e.g. Shabbos lights"></div>
       <div class="field"><label for="mode">Schedule type</label><select id="mode" name="mode">${rule?'<option value="keep" '+(mode==="keep"?"selected":"")+'>Keep existing</option>':""}<option value="weekly" ${mode==="weekly"?"selected":""}>Weekly</option><option value="once" ${mode==="once"?"selected":""}>One-time date</option>${!rule&&this.calendarEnabled()?'<option value="calendar">Jewish calendar</option>':""}</select></div>
-      ${!rule&&this.calendarEnabled()?`<div class="calendar-fields" hidden>${calendarTypePicker()}<div class="field"><label for="new-ref">Time reference</label><select name="reference" id="new-ref">${Object.entries(CAL_REFS).map(([k,v])=>'<option value="'+esc(k)+'">'+esc(v)+'</option>').join("")}</select></div><div class="field calendar-offset" hidden><label for="new-offset">Offset (minutes)</label><div style="display:flex;gap:8px"><input id="new-offset" name="minutes" type="number" min="0" max="720" value="60" style="flex:1"><select name="direction"><option value="-1">Before</option><option value="1">After</option></select></div></div><div class="field calendar-holiday" hidden><label for="new-holiday">Holiday identifier</label><input id="new-holiday" name="holiday" placeholder="e.g. rosh_hashana_i"></div></div>`:""}
+      ${!rule&&this.calendarEnabled()?`<div class="calendar-fields" hidden>${calendarTypePicker()}<div class="field"><label for="new-ref">Time reference</label><select name="reference" id="new-ref">${Object.entries(CAL_REFS).map(([k,v])=>'<option value="'+esc(k)+'">'+esc(v)+'</option>').join("")}</select></div><div class="field calendar-offset" hidden><label for="new-offset">Offset (minutes)</label><div style="display:flex;gap:8px"><input id="new-offset" name="minutes" type="number" min="0" max="720" value="60" style="flex:1"><select name="direction"><option value="-1">Before</option><option value="1">After</option></select></div></div><div class="field calendar-holiday" hidden>${holidayPicker("new-holiday","",this.calendarState?.settings?.diaspora)}</div></div>`:""}
       <div class="field native-time"><label for="rule-time">Time ${rule?"(leave blank to preserve device-defined timing)":""}</label><input type="time" id="rule-time" name="time" value="${esc(r.time)}" ${rule?"":"required"}></div>
       <div class="field"><label for="power">Action</label><select name="power" id="power">${r.on===undefined?'<option value="keep">Keep existing</option>':""}<option value="on" ${r.on===true?"selected":""}>Turn ON</option><option value="off" ${r.on===false?"selected":""}>Turn OFF</option></select></div>
       ${canFade?`<div class="field"><label for="fade">Fade rate</label><select id="fade" name="fade">
